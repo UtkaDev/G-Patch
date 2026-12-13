@@ -38,6 +38,14 @@ public final class UtkaModule extends XposedModule {
     public void onPackageReady(PackageReadyParam param) {
         if (!param.isFirstPackage() || Build.VERSION.SDK_INT != 36) return;
         String packageName = param.getPackageName();
+        if (packageName.equals(processName)) {
+            if ("com.android.systemui".equals(packageName)) {
+                MonochromeIcons.install(this, param.getClassLoader());
+            } else if (!UtkaApplication.REQUIRED_SCOPE.contains(packageName) && !"android".equals(packageName)
+                    && !"dev.utkats".equals(packageName)) {
+                EdgeToEdge.install(this);
+            }
+        }
         if ((packageName.equals(processName) && !"android".equals(packageName))
                 || (LaunchRequest.GOOGLE.equals(packageName) && (packageName + ":googleapp").equals(processName))) {
             try {
@@ -138,12 +146,21 @@ public final class UtkaModule extends XposedModule {
                         return result;
                     });
             hookDisclosure(loader, launch);
+            hookHandleTiming(handle, launch);
             hookSearchNavigation(loader, launch, monitorField, inputMonitor, pilfer);
             hookRecents(loader);
             Log.i(TAG, "SystemUI gesture hook active");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             if (triggerHook != null) triggerHook.unhook();
             Log.w(TAG, "SystemUI gesture hook unavailable", e);
+        }
+    }
+
+    private void hookHandleTiming(Class<?> handle, LaunchRequest launch) {
+        try {
+            new HandleTiming(handle).install(this, launch);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Log.w(TAG, "Could not accelerate the Circle to Search hold", e);
         }
     }
 

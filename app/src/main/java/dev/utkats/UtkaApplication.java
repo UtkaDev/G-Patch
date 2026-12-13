@@ -74,6 +74,12 @@ public final class UtkaApplication extends Application implements XposedServiceH
                 edit.putBoolean(key, value);
                 changed = true;
             }
+            for (String key : PatchSettings.EXPERIMENTS) {
+                long generation = PatchSettings.experimentGeneration(context, key);
+                if (prefs.getLong(key, -1) == generation) continue;
+                edit.putLong(key, generation);
+                changed = true;
+            }
             if (changed && edit.commit()) {
                 Log.i("UtkaTS", "Google feature settings synchronized with LSPosed");
             }

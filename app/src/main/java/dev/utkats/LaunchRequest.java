@@ -53,6 +53,12 @@ final class LaunchRequest {
     private volatile boolean sessionSettled;
     private final NavigationCapture navigationCapture;
     private View navigationHandle;
+    private java.util.function.LongSupplier touchStart = () -> -1;
+    private long requestTouch = -1;
+
+    void setTouchStart(java.util.function.LongSupplier touchStart) {
+        this.touchStart = touchStart;
+    }
 
     LaunchRequest(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> manager = Class.forName("com.android.internal.app.IVoiceInteractionManagerService", false, loader);
@@ -142,11 +148,15 @@ final class LaunchRequest {
         if (!prepareAssistant(context)) return false;
 
         navigationHandle = handle;
+        requestTouch = touchStart.getAsLong();
         int id = ++launchId;
         pending = true;
         var app = context.getApplicationContext();
         Runnable request = () -> launchWhenReady(context, origin, id, READY_POLLS, true);
-        handler.post(() -> warmup.whenReady(app, request));
+        handler.post(() -> {
+            warmup.prepare(app);
+            request.run();
+        });
         return true;
     }
 
@@ -229,6 +239,9 @@ final class LaunchRequest {
         if (SystemClock.elapsedRealtime() >= searchTaskDeadline) return;
         searchTaskId = taskId;
         searchTaskDeadline = 0;
+        if (requestTouch >= 0) {
+            Log.i(TAG, "Circle to Search activity from touch: " + (SystemClock.uptimeMillis() - requestTouch) + " ms");
+        }
     }
 
     void onSearchTaskRemoved(Context context, int taskId) {
@@ -297,7 +310,8 @@ final class LaunchRequest {
             searchTaskId = -1;
             searchTaskDeadline = now + SEARCH_TASK_TIMEOUT_MS;
             disclosureDeadline = SystemClock.elapsedRealtime() + DISCLOSURE_TIMEOUT_MS;
-            Log.d(TAG, "Google accepted the Circle to Search session");
+            Log.d(TAG, "Google accepted the Circle to Search session"
+                    + (requestTouch < 0 ? "" : " after " + (SystemClock.uptimeMillis() - requestTouch) + " ms from touch"));
         }
         if (!accepted) visibilityDeadline = 0;
         return accepted;

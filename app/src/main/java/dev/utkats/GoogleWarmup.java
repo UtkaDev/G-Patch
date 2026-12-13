@@ -16,7 +16,6 @@ final class GoogleWarmup {
     private static final ComponentName COMPONENT = new ComponentName(LaunchRequest.GOOGLE,
             "com.google.android.apps.gsa.publicsearch.classicless.ClassicLessPublicSearchService");
     private static final long CONNECTION_TIMEOUT_MS = 4_000;
-    private static final long GESTURE_TIMEOUT_MS = 80;
     private final Handler handler;
     private WarmConnection active;
     private Context application;
@@ -40,16 +39,6 @@ final class GoogleWarmup {
         enabled = false;
         handler.removeCallbacks(reconnect);
         if (active != null) active.disconnect();
-    }
-
-    void whenReady(Context context, Runnable launch) {
-        WarmConnection connection = connect(context);
-        if (connection == null || connection.ready) {
-            launch.run();
-            return;
-        }
-        connection.afterConnect = launch;
-        handler.postDelayed(connection.launchPending, GESTURE_TIMEOUT_MS);
     }
 
     private WarmConnection connect(Context context) {
@@ -76,9 +65,6 @@ final class GoogleWarmup {
     private final class WarmConnection implements ServiceConnection {
         private final Context context;
         private final Runnable timeout = this::disconnect;
-        private final Runnable launchPending = this::runPending;
-        private boolean ready;
-        private Runnable afterConnect;
 
         WarmConnection(Context context) {
             this.context = context;
@@ -86,16 +72,13 @@ final class GoogleWarmup {
 
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
-            ready = true;
             reconnectDelay = 500;
             handler.removeCallbacks(timeout);
             Log.d(TAG, "Google overlay is bound to SystemUI");
-            runPending();
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            ready = false;
             handler.postDelayed(timeout, CONNECTION_TIMEOUT_MS);
         }
 
@@ -112,22 +95,14 @@ final class GoogleWarmup {
         private void disconnect() {
             if (active == this) active = null;
             handler.removeCallbacks(timeout);
-            handler.removeCallbacks(launchPending);
             try {
                 context.unbindService(this);
             } catch (IllegalArgumentException e) {
                 Log.d(TAG, "Google warmup connection was already released");
             }
-            runPending();
             if (enabled) retryConnection();
         }
 
-        private void runPending() {
-            handler.removeCallbacks(launchPending);
-            Runnable request = afterConnect;
-            afterConnect = null;
-            if (request != null) request.run();
-        }
     }
 
     private void retryConnection() {

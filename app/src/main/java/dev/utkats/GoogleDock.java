@@ -35,6 +35,7 @@ import java.util.function.BooleanSupplier;
 final class GoogleDock {
     static final String LAUNCHER = "com.android.launcher";
     private static final int HOST_ID = 0x55544B41;
+    private static final String REFRESH_WIDGET = "dev.utkats.widget.refresh";
     private static final ComponentName GOOGLE_WIDGET = new ComponentName(LaunchRequest.GOOGLE,
             "com.google.android.apps.gsa.staticplugins.searchwidget.GoogleSearchWidgetProvider");
     private static final String STORE = "utka_google_dock";
@@ -401,7 +402,7 @@ final class GoogleDock {
         if (!updated.equals(options)) {
             boolean reload = options != null;
             options = updated;
-            if (enabled && !updated.enabled()) releaseWidget(app);
+            if (enabled && !updated.enabled()) releaseWidget();
             enabled = updated.enabled();
             swipe = enabled && updated.swipe();
             stacked = enabled && updated.stacked();
@@ -417,7 +418,7 @@ final class GoogleDock {
                 main.postDelayed(reloadLauncher, LAUNCHER_RELOAD_DELAY_MS);
             }
         }
-        if (bars.isEmpty() && enabled) {
+        if (enabled) {
             ViewGroup view = pendingHotseat.get();
             if (view != null) view.requestLayout();
         }
@@ -472,16 +473,28 @@ final class GoogleDock {
                 retrySoon();
                 return;
             }
-            AppWidgetHostView widget = createWidget(hotseat.getContext());
-            if (widget == null) {
-                retrySoon();
-                return;
-            }
-            retries = 0;
-            bar = new SearchBar(hotseat, shortcuts, widget);
+            bar = new SearchBar(hotseat, shortcuts);
             bars.put(hotseat, bar);
             hotseat.removeOnAttachStateChangeListener(dockLifecycle);
             hotseat.addOnAttachStateChangeListener(dockLifecycle);
+        }
+        if (bar.widget == null) {
+            AppWidgetHostView widget = createWidget(hotseat.getContext(), false);
+            if (widget == null) retrySoon();
+            else {
+                bar.attachWidget(widget);
+                SearchBar current = bar;
+                current.postDelayed(() -> {
+                    if (bars.get(hotseat) != current || !enabled || current.widgetReady) return;
+                    current.requestWidgetUpdate();
+                    current.postDelayed(() -> {
+                        if (bars.get(hotseat) != current || !enabled || current.widgetReady) return;
+                        AppWidgetHostView rebound = createWidget(hotseat.getContext(), true);
+                        if (rebound != null) current.attachWidget(rebound);
+                    }, 3_000);
+                }, 1_250);
+                retries = 0;
+            }
         }
         if (bar.getParent() != parent) {
             if (bar.getParent() == hotseat) removeChild.invoke(hotseat, bar);
@@ -535,7 +548,8 @@ final class GoogleDock {
         return false;
     }
 
-    private AppWidgetHostView createWidget(Context context) {
+    private AppWidgetHostView createWidget(Context context, boolean replace) {
+        int allocated = -1;
         try {
             Context app = context.getApplicationContext();
             AppWidgetManager manager = AppWidgetManager.getInstance(app);
@@ -552,19 +566,17 @@ final class GoogleDock {
             }
             var state = app.getSharedPreferences(STORE, Context.MODE_PRIVATE);
             int id = state.getInt(WIDGET_ID, -1);
+            int oldId = id;
             AppWidgetProviderInfo info = id == -1 ? null : manager.getAppWidgetInfo(id);
-            if (info == null || !GOOGLE_WIDGET.equals(info.provider)) {
-                if (id != -1) host.deleteAppWidgetId(id);
+            if (replace || info == null || !GOOGLE_WIDGET.equals(info.provider)) {
                 id = host.allocateAppWidgetId();
+                allocated = id;
                 var options = new android.os.Bundle();
                 options.putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
                         AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN);
                 if (!manager.bindAppWidgetIdIfAllowed(id, GOOGLE_WIDGET, options)) {
-                    host.deleteAppWidgetId(id);
-                    state.edit().remove(WIDGET_ID).apply();
                     return null;
                 }
-                state.edit().putInt(WIDGET_ID, id).apply();
                 info = manager.getAppWidgetInfo(id);
             }
             if (info == null) return null;
@@ -579,25 +591,37 @@ final class GoogleDock {
             }
             widget.setPadding(0, 0, 0, 0);
             host.startListening();
+            if (allocated != -1) {
+                if (!state.edit().putInt(WIDGET_ID, id).commit()) return null;
+                allocated = -1;
+                deleteWidgetId(oldId);
+                if (replace) Log.i("UtkaTS", "Google dock rebound the widget after missing provider content");
+            }
             Log.d("UtkaTS", "Mounted the official Google Search widget in the dock");
             return widget;
         } catch (RuntimeException e) {
             Log.w("UtkaTS", "Google Search widget unavailable", e);
             return null;
+        } finally {
+            deleteWidgetId(allocated);
         }
     }
 
-    private void releaseWidget(Context app) {
+    private void deleteWidgetId(int id) {
+        if (id == -1 || host == null) return;
         try {
-            var state = app.getSharedPreferences(STORE, Context.MODE_PRIVATE);
-            int id = state.getInt(WIDGET_ID, -1);
-            if (host == null && id != -1) host = new AppWidgetHost(app, HOST_ID);
+            host.deleteAppWidgetId(id);
+        } catch (RuntimeException e) {
+            Log.w("UtkaTS", "Could not release the stale Google widget ID", e);
+        }
+    }
+
+    private void releaseWidget() {
+        try {
             if (host != null) {
                 host.stopListening();
-                if (id != -1) host.deleteAppWidgetId(id);
                 host = null;
             }
-            state.edit().remove(WIDGET_ID).apply();
         } catch (RuntimeException e) {
             Log.w("UtkaTS", "Could not release the Google widget", e);
         }
@@ -868,7 +892,10 @@ final class GoogleDock {
         private final ViewGroup hotseat;
         private final View shortcuts;
         private final int originalVisibility;
-        private final AppWidgetHostView widget;
+        private AppWidgetHostView widget;
+        private final View fallback;
+        private static final java.lang.reflect.Field VIEW_MODE = widgetViewMode();
+        private boolean widgetReady;
         private final android.view.animation.Interpolator interpolator;
         private final Runnable returnToSearch = this::showSearch;
         private final Runnable checkHomeTransition = this::finishHomeReturn;
@@ -897,6 +924,7 @@ final class GoogleDock {
         private final android.view.ViewTreeObserver.OnPreDrawListener followHotseat = this::followHotseat;
 
         private boolean followHotseat() {
+            refreshWidgetVisibility();
             if (getParent() != hotseat) {
                 setVisibility(hotseat.getVisibility());
                 setAlpha(hotseat.getAlpha());
@@ -907,14 +935,71 @@ final class GoogleDock {
             return true;
         }
 
-        SearchBar(ViewGroup hotseat, View shortcuts, AppWidgetHostView widget) {
+        SearchBar(ViewGroup hotseat, View shortcuts) {
             super(shortcuts.getContext());
             this.hotseat = hotseat;
             this.shortcuts = shortcuts;
-            this.widget = widget;
             originalVisibility = shortcuts.getVisibility();
             interpolator = AnimationUtils.loadInterpolator(getContext(), android.R.interpolator.fast_out_slow_in);
-            addView(widget, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            var search = new android.widget.TextView(getContext());
+            search.setText("Google");
+            search.setContentDescription("Google Поиск");
+            search.setTextSize(16);
+            search.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            search.setPaddingRelative(dp(this, 16), 0, dp(this, 16), 0);
+            boolean dark = (getResources().getConfiguration().uiMode & 0x30) == 0x20;
+            search.setTextColor(dark ? 0xffe8eaed : 0xff303134);
+            var background = new android.graphics.drawable.GradientDrawable();
+            background.setColor(dark ? 0xff303134 : 0xfff1f3f4);
+            background.setCornerRadius(dp(this, 28));
+            search.setBackground(background);
+            search.setOnClickListener(view -> {
+                try {
+                    getContext().startActivity(new Intent(Intent.ACTION_WEB_SEARCH)
+                            .setPackage(LaunchRequest.GOOGLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (RuntimeException e) {
+                    Log.w("UtkaTS", "Google dock fallback search unavailable", e);
+                }
+            });
+            fallback = search;
+            addView(fallback, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        }
+
+        void attachWidget(AppWidgetHostView view) {
+            if (widget != null) removeView(widget);
+            widget = view;
+            addView(view, 0, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            widget.setVisibility(INVISIBLE);
+            if (previousWidth > 0 && previousHeight > 0) updateWidgetSize();
+            refreshWidgetVisibility();
+        }
+
+        private static java.lang.reflect.Field widgetViewMode() {
+            try {
+                var mode = AppWidgetHostView.class.getDeclaredField("mViewMode");
+                mode.setAccessible(true);
+                return mode;
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                Log.w("UtkaTS", "Cannot inspect Google widget load state", e);
+                return null;
+            }
+        }
+
+        private void refreshWidgetVisibility() {
+            if (widget == null) return;
+            boolean ready = widget.getChildCount() > 0;
+            try {
+                // AppWidgetHostView uses mode 1 for provider content and other modes for placeholders.
+                if (VIEW_MODE != null) ready &= VIEW_MODE.getInt(widget) == 1;
+            } catch (IllegalAccessException ignored) { }
+            if (ready != widgetReady) {
+                widgetReady = ready;
+                fallback.setVisibility(ready ? GONE : VISIBLE);
+                Log.i("UtkaTS", ready ? "Google dock received widget content" : "Google dock using fallback search");
+            }
+            if (widget.getVisibility() != (ready ? VISIBLE : INVISIBLE)) {
+                widget.setVisibility(ready ? VISIBLE : INVISIBLE);
+            }
         }
 
         boolean isSearchTouch(MotionEvent event) {
@@ -1066,7 +1151,7 @@ final class GoogleDock {
             super.onWindowFocusChanged(hasFocus);
             if (hasFocus) {
                 confirmHomeReturn();
-                if (!showingApps && !openedFromWidget) widget.setVisibility(VISIBLE);
+                if (!showingApps && !openedFromWidget) refreshWidgetVisibility();
             }
         }
 
@@ -1087,7 +1172,7 @@ final class GoogleDock {
             returningToSearch = true;
             animate().cancel();
             shortcuts.animate().cancel();
-            widget.setVisibility(VISIBLE);
+            refreshWidgetVisibility();
             setVisibility(VISIBLE);
             animate().alpha(1f).translationY(0f).setDuration(SHOW_SEARCH_DURATION_MS)
                     .setInterpolator(interpolator).start();
@@ -1150,7 +1235,7 @@ final class GoogleDock {
             animate().cancel();
             shortcuts.animate().cancel();
             setVisibility(VISIBLE);
-            widget.setVisibility(VISIBLE);
+            refreshWidgetVisibility();
             setAlpha(1f);
             setTranslationY(0f);
             shortcuts.setAlpha(1f);
@@ -1166,7 +1251,31 @@ final class GoogleDock {
             if (widthDp <= 0 || heightDp <= 0 || (widthDp == previousWidth && heightDp == previousHeight)) return;
             previousWidth = widthDp;
             previousHeight = heightDp;
-            widget.updateAppWidgetSize(null, java.util.List.of(new android.util.SizeF(widthDp, heightDp)));
+            updateWidgetSize();
+        }
+
+        private void updateWidgetSize() {
+            if (widget == null) return;
+            try {
+                widget.updateAppWidgetSize(new android.os.Bundle(),
+                        java.util.List.of(new android.util.SizeF(previousWidth, previousHeight)));
+            } catch (RuntimeException e) {
+                Log.w("UtkaTS", "Could not update Google dock widget size", e);
+            }
+        }
+
+        void requestWidgetUpdate() {
+            if (widget == null) return;
+            try {
+                AppWidgetManager manager = AppWidgetManager.getInstance(getContext());
+                if (manager == null) return;
+                var options = new android.os.Bundle();
+                options.putLong(REFRESH_WIDGET, android.os.SystemClock.elapsedRealtime());
+                manager.updateAppWidgetOptions(widget.getAppWidgetId(), options);
+                Log.d("UtkaTS", "Requested fresh Google dock widget content");
+            } catch (RuntimeException e) {
+                Log.w("UtkaTS", "Could not refresh the Google dock widget", e);
+            }
         }
     }
 }

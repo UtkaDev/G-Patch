@@ -21,6 +21,9 @@ public final class PatchSettings extends ContentProvider {
     static final String TRANSLATE = "scroll_to_translate";
     static final String PHONE_AUDIO = "stock_phone_audio";
     static final String GOOGLE_SANS = "system_google_sans";
+    static final String MONO_ICONS = "monochrome_status_icons";
+    static final String EDGE_TO_EDGE = "edge_to_edge";
+    static final String[] EXPERIMENTS = {MONO_ICONS, EDGE_TO_EDGE};
     static final String[] REMOTE_KEYS = {TRANSLATE, PHONE_AUDIO, GOOGLE_DOCK, DOCK_SWIPE, DOCK_STACKED,
             GOOGLE_SANS};
 
@@ -50,12 +53,19 @@ public final class PatchSettings extends ContentProvider {
 
     static boolean set(Context context, String key, boolean enabled) {
         var edit = preferences(context).edit().putBoolean(key, enabled);
+        if (enabled && (MONO_ICONS.equals(key) || EDGE_TO_EDGE.equals(key))) {
+            edit.putLong(key + "_generation", System.currentTimeMillis());
+        }
         String otherMode = otherDockMode(key);
         if (enabled && otherMode != null) edit.putBoolean(otherMode, false);
         if (!edit.commit()) return false;
         if (!CTS.equals(key)) UtkaApplication.sync(context);
         context.getContentResolver().notifyChange(URI, null);
         return true;
+    }
+
+    static long experimentGeneration(Context context, String key) {
+        return local(context, key) ? preferences(context).getLong(key + "_generation", 0) : 0;
     }
 
     static String otherDockMode(String key) {

@@ -133,6 +133,12 @@ public final class MainActivity extends AppCompatActivity {
         var fontCard = addCard(features);
         addToggle(fontCard, "System Google Sans Font", PatchSettings.GOOGLE_SANS);
         addSpaced(fontCard, label("На поддерживаемой ColorOS меняет системный шрифт через root. В остальных случаях шрифт применяется в выбранных приложениях LSPosed.", 14, false));
+        var iconsCard = addCard(features);
+        addToggle(iconsCard, "Google Monochrome Status Bar Icons", PatchSettings.MONO_ICONS);
+        addSpaced(iconsCard, label("Эксперимент. Показывает маленькие значки уведомлений рядом с часами в системном цвете.", 14, false));
+        var edgeCard = addCard(features);
+        addToggle(edgeCard, "Google Edge-to-Edge Everywhere", PatchSettings.EDGE_TO_EDGE);
+        addSpaced(edgeCard, label("Эксперимент. Делает панели прозрачными в совместимых приложениях. Добавьте нужные приложения в область LSPosed и перезапустите их.", 14, false));
         addLogs();
     }
 
