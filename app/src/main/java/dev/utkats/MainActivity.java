@@ -164,6 +164,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void addHeader(LinearLayout parent) {
+        int badgeInset = dp(12);
         var card = newCard(com.google.android.material.R.attr.colorPrimaryContainer);
         var panel = new FrameLayout(this);
         card.addView(panel);
@@ -171,6 +172,7 @@ public final class MainActivity extends AppCompatActivity {
         addShape(panel, 42, 21, 61, 8, -12, com.google.android.material.R.attr.colorSecondaryContainer);
         var copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setGravity(Gravity.START);
         copy.setPaddingRelative(dp(20), dp(24), dp(76), dp(20));
         panel.addView(copy);
         int color = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer, 0);
@@ -193,13 +195,14 @@ public final class MainActivity extends AppCompatActivity {
         var badge = label("", 12, false);
         badge.setText(badgeText);
         badge.setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSecondaryContainer, color));
-        badge.setPaddingRelative(dp(12), dp(6), dp(12), dp(6));
+        badge.setPaddingRelative(badgeInset, dp(6), badgeInset, dp(6));
         var badgeShape = new MaterialShapeDrawable(ShapeAppearanceModel.builder().setAllCornerSizes(dp(20)).build());
         badgeShape.setFillColor(ColorStateList.valueOf(MaterialColors.getColor(this,
                 com.google.android.material.R.attr.colorSecondaryContainer, 0)));
         badge.setBackground(badgeShape);
         var badgeParams = new LinearLayout.LayoutParams(-2, -2);
         badgeParams.topMargin = dp(16);
+        badgeParams.setMarginStart(-badgeInset);
         copy.addView(badge, badgeParams);
         parent.addView(card, new LinearLayout.LayoutParams(-1, -2));
     }
