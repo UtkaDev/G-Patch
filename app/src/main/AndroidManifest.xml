@@ -1,0 +1,30 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <queries>
+        <package android:name="com.google.android.dialer" />
+    </queries>
+    <application android:label="Utka G-Patch" android:theme="@style/Theme.UtkaTS"
+        android:name=".UtkaApplication"
+        android:allowBackup="false" android:icon="@drawable/ic_utkats" android:description="@string/module_description">
+        <provider android:name=".PatchSettings" android:authorities="dev.utkats.settings"
+            android:directBootAware="true" android:exported="true"
+            android:grantUriPermissions="true" />
+        <receiver android:name=".PhoneSettingsBootReceiver" android:directBootAware="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

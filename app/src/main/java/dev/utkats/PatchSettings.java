@@ -1,0 +1,135 @@
+package dev.utkats;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.database.ContentObserver;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+public final class PatchSettings extends ContentProvider {
+    private static final Uri URI = Uri.parse("content://dev.utkats.settings");
+    static final String CTS = "cts";
+    static final String GOOGLE_DOCK = "google_dock";
+    static final String DOCK_SWIPE = "dock_swipe";
+    static final String DOCK_STACKED = "dock_stacked";
+    static final String TRANSLATE = "scroll_to_translate";
+    static final String PHONE_AUDIO = "stock_phone_audio";
+    static final String GOOGLE_SANS = "system_google_sans";
+    static final String[] REMOTE_KEYS = {TRANSLATE, PHONE_AUDIO, GOOGLE_DOCK, DOCK_SWIPE, DOCK_STACKED,
+            GOOGLE_SANS};
+
+    private static android.content.SharedPreferences preferences(Context context) {
+        return context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("patches", Context.MODE_PRIVATE);
+    }
+
+    static void migrate(Context context) {
+        context.createDeviceProtectedStorageContext().moveSharedPreferencesFrom(context, "patches");
+        if (local(context, DOCK_SWIPE) && local(context, DOCK_STACKED)) {
+            set(context, DOCK_SWIPE, false);
+        }
+    }
+
+    static void grantPhoneAccess(Context context) {
+        try {
+            context.grantUriPermission(StockPhoneAudio.PHONE, URI, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (IllegalArgumentException | SecurityException e) {
+            Log.d("UtkaTS", "Google Phone settings access unavailable", e);
+        }
+    }
+
+    static boolean local(Context context, String key) {
+        return preferences(context).getBoolean(key, CTS.equals(key));
+    }
+
+    static boolean set(Context context, String key, boolean enabled) {
+        var edit = preferences(context).edit().putBoolean(key, enabled);
+        String otherMode = otherDockMode(key);
+        if (enabled && otherMode != null) edit.putBoolean(otherMode, false);
+        if (!edit.commit()) return false;
+        if (!CTS.equals(key)) UtkaApplication.sync(context);
+        context.getContentResolver().notifyChange(URI, null);
+        return true;
+    }
+
+    static String otherDockMode(String key) {
+        return switch (key) {
+            case DOCK_SWIPE -> DOCK_STACKED;
+            case DOCK_STACKED -> DOCK_SWIPE;
+            default -> null;
+        };
+    }
+
+    static void observe(Context context, Runnable refresh) {
+        context.getContentResolver().registerContentObserver(URI, false,
+                new ContentObserver(new Handler(Looper.getMainLooper())) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        refresh.run();
+                    }
+                });
+    }
+
+    static boolean read(Context context, String key) {
+        Boolean value = readAvailable(context, key);
+        return value == null ? CTS.equals(key) : value;
+    }
+
+    static Boolean readAvailable(Context context, String key) {
+        try {
+            Bundle result = context.getContentResolver().call(URI, "read", null, null);
+            if (result != null) return result.getBoolean(key, CTS.equals(key));
+        } catch (RuntimeException e) {
+            Log.w("UtkaTS", "Patch settings unavailable", e);
+        }
+        return null;
+    }
+
+    @Override
+    public boolean onCreate() { return true; }
+
+    @Override
+    public Bundle call(String method, String argument, Bundle extras) {
+        if (!"read".equals(method)) throw new UnsupportedOperationException();
+        String caller = getCallingPackage();
+        if (!"com.android.systemui".equals(caller) && !LaunchRequest.GOOGLE.equals(caller)
+                && !GoogleDock.LAUNCHER.equals(caller) && !StockPhoneAudio.PHONE.equals(caller)) {
+            throw new SecurityException("Patch settings are for the module's host packages");
+        }
+        Bundle result = new Bundle();
+        result.putBoolean(CTS, local(getContext(), CTS));
+        result.putBoolean(TRANSLATE, local(getContext(), TRANSLATE));
+        result.putBoolean(GOOGLE_DOCK, local(getContext(), GOOGLE_DOCK));
+        result.putBoolean(DOCK_SWIPE, local(getContext(), DOCK_SWIPE));
+        result.putBoolean(DOCK_STACKED, local(getContext(), DOCK_STACKED));
+        result.putBoolean(PHONE_AUDIO, local(getContext(), PHONE_AUDIO));
+        result.putBoolean(GOOGLE_SANS, local(getContext(), GOOGLE_SANS));
+        return result;
+    }
+
+
+    @Override
+    public Cursor query(Uri uri, String[] columns, String selection, String[] args, String order) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public String getType(Uri uri) { return null; }
+
+    @Override
+    public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
+
+    @Override
+    public int delete(Uri uri, String selection, String[] args) { throw new UnsupportedOperationException(); }
+
+    @Override
+    public int update(Uri uri, ContentValues values, String selection, String[] args) {
+        throw new UnsupportedOperationException();
+    }
+}

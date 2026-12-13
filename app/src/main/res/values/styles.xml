@@ -1,0 +1,4 @@
+<resources>
+    <style name="Theme.UtkaTS" parent="Theme.Material3.DayNight.NoActionBar" />
+    <string name="module_description">Circle to Search и строка поиска Google в доке ColorOS</string>
+</resources>
