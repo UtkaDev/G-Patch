@@ -5,6 +5,7 @@ import android.content.ClipData;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -26,6 +27,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -34,6 +36,7 @@ import com.google.android.material.color.MaterialColors;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 public final class MainActivity extends AppCompatActivity {
+    private static final long SCOPE_RECONNECT_MS = 5_000;
     private final java.util.Map<String, MaterialSwitch> dockModeSwitches = new java.util.HashMap<>();
     private TextView assistantStatus;
     private TextView phoneAudioStatus;
@@ -41,11 +44,11 @@ public final class MainActivity extends AppCompatActivity {
     private LinearLayout features;
     private TextView rootStatus;
     private TextView scopeStatus;
-    private TextView logStatus;
     private MaterialButton checkButton;
     private boolean checking;
     private boolean rootGranted;
     private boolean foreground;
+    private long scopeUnavailableSince = -1;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable checkScope = () -> refreshAccess(false);
 
@@ -53,19 +56,32 @@ public final class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         DynamicColors.applyToActivityIfAvailable(this);
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarContrastEnforced(false);
+        boolean lightBars = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                != android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        var bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        bars.setAppearanceLightStatusBars(lightBars);
+        bars.setAppearanceLightNavigationBars(lightBars);
         PatchSettings.migrate(this);
         PatchSettings.grantPhoneAccess(this);
 
         var scroll = new ScrollView(this);
+        scroll.setId(R.id.settings_scroll);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setBackgroundColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorSurface, 0));
         var content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(16), dp(20), dp(16), dp(24));
+        content.setPadding(dp(16), dp(12), dp(16), dp(20));
         scroll.addView(content);
         setContentView(scroll);
         ViewCompat.setOnApplyWindowInsetsListener(scroll, (view, insets) -> {
-            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
-                    | WindowInsetsCompat.Type.displayCutout());
+            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
             return insets;
         });
@@ -75,15 +91,18 @@ public final class MainActivity extends AppCompatActivity {
         addAccessGate();
         features = new LinearLayout(this);
         features.setOrientation(LinearLayout.VERTICAL);
-        features.setVisibility(View.GONE);
+        rootGranted = Diagnostics.previouslyAuthorized(this);
+        boolean previouslyReady = rootGranted && getPreferences(MODE_PRIVATE)
+                .getBoolean("access_verified", Diagnostics.hasPreviousCapture(this));
+        setAccessVisible(previouslyReady);
         content.addView(features);
         var cardLayout = addCard(features);
 
         addToggle(cardLayout, "Circle to Search", PatchSettings.CTS);
-        addSpaced(cardLayout, label("Удерживайте полоску жестов, чтобы искать по содержимому экрана.", 16, false));
-        assistantStatus = label("", 16, true);
+        addSpaced(cardLayout, label("Удерживайте полоску жестов, чтобы искать по содержимому экрана.", 14, false));
+        assistantStatus = label("", 14, true);
         addSpaced(cardLayout, assistantStatus);
-        var settings = new MaterialButton(this);
+        var settings = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
         settings.setText("Настройки помощника");
         settings.setOnClickListener(view -> {
             try {
@@ -101,6 +120,7 @@ public final class MainActivity extends AppCompatActivity {
         var dockCard = addCard(features);
         addToggle(dockCard, "Поиск Google в доке", PatchSettings.GOOGLE_DOCK);
         addSpaced(dockCard, label("Показывает виджет приложения Google в доке. При выключении ярлыки возвращаются на свои места.", 14, false));
+        separator(dockCard);
         addToggle(dockCard, "Google Swipe Dock-to-Dock", PatchSettings.DOCK_SWIPE);
         addSpaced(dockCard, label("Свайп вверх по поиску открывает ярлыки на 4 секунды. Работает в режиме замены дока.", 14, false));
         addToggle(dockCard, "Google Dock & Stock Apps Dock", PatchSettings.DOCK_STACKED);
@@ -120,6 +140,7 @@ public final class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         foreground = true;
+        scopeUnavailableSince = -1;
         refreshAccess(true);
         String assistant = Settings.Secure.getString(getContentResolver(), "assistant");
         assistantStatus.setText(LaunchRequest.isGoogle(assistant)
@@ -146,11 +167,11 @@ public final class MainActivity extends AppCompatActivity {
         var card = newCard(com.google.android.material.R.attr.colorPrimaryContainer);
         var panel = new FrameLayout(this);
         card.addView(panel);
-        addShape(panel, 70, 22, 14, 10, 25, com.google.android.material.R.attr.colorTertiaryContainer);
-        addShape(panel, 46, 21, 52, 4, -12, com.google.android.material.R.attr.colorSecondaryContainer);
+        addShape(panel, 68, 25, 18, 12, 25, com.google.android.material.R.attr.colorTertiaryContainer);
+        addShape(panel, 42, 21, 61, 8, -12, com.google.android.material.R.attr.colorSecondaryContainer);
         var copy = new LinearLayout(this);
         copy.setOrientation(LinearLayout.VERTICAL);
-        copy.setPadding(dp(20), dp(20), dp(20), dp(20));
+        copy.setPaddingRelative(dp(20), dp(24), dp(76), dp(20));
         panel.addView(copy);
         int color = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer, 0);
         var title = label("Utka G-Patch", 32, true);
@@ -169,10 +190,17 @@ public final class MainActivity extends AppCompatActivity {
         var badgeText = new android.text.SpannableString(version + "  ·  " + release);
         badgeText.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),
                 badgeText.length() - release.length(), badgeText.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        var badge = label("", 14, false);
+        var badge = label("", 12, false);
         badge.setText(badgeText);
-        badge.setTextColor(color);
-        addSpaced(copy, badge);
+        badge.setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSecondaryContainer, color));
+        badge.setPaddingRelative(dp(12), dp(6), dp(12), dp(6));
+        var badgeShape = new MaterialShapeDrawable(ShapeAppearanceModel.builder().setAllCornerSizes(dp(20)).build());
+        badgeShape.setFillColor(ColorStateList.valueOf(MaterialColors.getColor(this,
+                com.google.android.material.R.attr.colorSecondaryContainer, 0)));
+        badge.setBackground(badgeShape);
+        var badgeParams = new LinearLayout.LayoutParams(-2, -2);
+        badgeParams.topMargin = dp(16);
+        copy.addView(badge, badgeParams);
         parent.addView(card, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -199,10 +227,10 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private LinearLayout addCard(LinearLayout parent) {
-        var card = newCard(com.google.android.material.R.attr.colorSurfaceContainerHigh);
+        var card = newCard(com.google.android.material.R.attr.colorSurfaceContainer);
         var body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(18), dp(14), dp(18), dp(18));
+        body.setPadding(dp(18), dp(12), dp(18), dp(16));
         card.addView(body);
         var params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(12);
@@ -234,31 +262,40 @@ public final class MainActivity extends AppCompatActivity {
         handler.removeCallbacks(checkScope);
         checkButton.setEnabled(false);
         boolean hadRoot = rootGranted;
-        boolean wasOpen = features.getVisibility() == View.VISIBLE;
         UtkaApplication.BACKGROUND.execute(() -> {
             boolean root = checkRoot ? Diagnostics.checkRoot(this) : hadRoot;
-            var missing = UtkaApplication.missingScope(this);
-            boolean access = root && missing.isEmpty();
-            boolean startLogs = access && (checkRoot || !wasOpen);
-            boolean logging = startLogs && Diagnostics.start(this);
+            var missing = UtkaApplication.checkScope(this);
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
                 checking = false;
                 rootGranted = root;
                 checkButton.setEnabled(true);
                 rootStatus.setText(root ? "Root · выдан" : "Root · требуется");
-                scopeStatus.setText(missing.isEmpty() ? "LSPosed · настроен" :
+                scopeStatus.setText(missing == null ? "LSPosed · ожидается подключение" : missing.isEmpty() ? "LSPosed · настроен" :
                         "LSPosed · отметьте в области действия\n" + String.join("\n", missing));
-                boolean opening = access && features.getVisibility() != View.VISIBLE;
-                ((View) permissionsCard.getParent()).setVisibility(access ? View.GONE : View.VISIBLE);
-                features.setVisibility(access ? View.VISIBLE : View.GONE);
-                if (access && (startLogs || opening)) DiagnosticsService.ensureRunning(this);
-                if (startLogs) logStatus.setText(logging ? "Запись активна в Pre-Release." :
-                        "Журнал пока недоступен. Откройте Logs для повторной попытки.");
-                if (opening) updateInstalledFont();
-                if (foreground) handler.postDelayed(checkScope, access ? 10_000 : 1_500);
+                boolean wasOpen = features.getVisibility() == View.VISIBLE;
+                long now = SystemClock.elapsedRealtime();
+                if (missing != null) scopeUnavailableSince = -1;
+                else if (scopeUnavailableSince < 0) scopeUnavailableSince = now;
+                boolean verified = root && missing != null && missing.isEmpty();
+                boolean access = verified || root && wasOpen && missing == null
+                        && now - scopeUnavailableSince < SCOPE_RECONNECT_MS;
+                if (!access || verified) {
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("access_verified", verified).apply();
+                }
+                setAccessVisible(access);
+                if (verified && (checkRoot || !wasOpen)) {
+                    DiagnosticsService.ensureRunning(this);
+                    updateInstalledFont();
+                }
+                if (foreground) handler.postDelayed(checkScope, verified ? 10_000 : 1_000);
             });
         });
+    }
+
+    private void setAccessVisible(boolean access) {
+        ((View) permissionsCard.getParent()).setVisibility(access ? View.GONE : View.VISIBLE);
+        features.setVisibility(access ? View.VISIBLE : View.GONE);
     }
 
     private void addLogs() {
@@ -269,8 +306,7 @@ public final class MainActivity extends AppCompatActivity {
         enabled.setChecked(true);
         enabled.setEnabled(false);
         card.addView(enabled, new LinearLayout.LayoutParams(-1, dp(48)));
-        logStatus = label("Автоматическая запись в Pre-Release.", 14, false);
-        addSpaced(card, logStatus);
+        addSpaced(card, label("Автоматическая запись в Pre-Release.", 14, false));
         var buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         var open = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
@@ -376,6 +412,9 @@ public final class MainActivity extends AppCompatActivity {
         var view = new TextView(this);
         view.setText(text);
         view.setTextSize(size);
+        if (size <= 14 && !bold) {
+            view.setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant, 0));
+        }
         if (bold) view.setTypeface(null, Typeface.BOLD);
         return view;
     }
@@ -397,7 +436,7 @@ public final class MainActivity extends AppCompatActivity {
     private void addToggle(LinearLayout layout, String title, String key) {
         var toggle = new MaterialSwitch(this);
         toggle.setText(title);
-        toggle.setTextSize(18);
+        toggle.setTextSize(17);
         toggle.setMinHeight(dp(48));
         toggle.setChecked(PatchSettings.local(this, key));
         String otherDockMode = PatchSettings.otherDockMode(key);

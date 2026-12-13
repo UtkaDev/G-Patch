@@ -33,19 +33,25 @@ public final class UtkaApplication extends Application implements XposedServiceH
         });
     }
 
-    static synchronized java.util.List<String> missingScope(Context context) {
+    static java.util.List<String> missingScope(Context context) {
+        var missing = checkScope(context);
+        return missing == null ? REQUIRED_SCOPE : missing;
+    }
+
+    // A missing binder can be temporary while LSPosed reconnects to this process.
+    static synchronized java.util.List<String> checkScope(Context context) {
         var required = new java.util.ArrayList<>(REQUIRED_SCOPE);
         try {
             context.getPackageManager().getPackageInfo(StockPhoneAudio.PHONE, 0);
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {
             required.remove(StockPhoneAudio.PHONE);
         }
-        if (service == null) return required;
+        if (service == null) return null;
         try {
             var scope = service.getScope();
             return required.stream().filter(name -> !scope.contains(name)).toList();
         } catch (RuntimeException e) {
-            return required;
+            return null;
         }
     }
 

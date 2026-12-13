@@ -17,6 +17,10 @@ final class Diagnostics {
                 .getBoolean("root_verified", false);
     }
 
+    static boolean hasPreviousCapture(Context context) {
+        return new File(dataDirectory(context), "collect.lock").isFile();
+    }
+
     static boolean checkRoot(Context context) {
         boolean granted = root("test \"$(id -u)\" = 0", null, 20);
         context.createDeviceProtectedStorageContext().getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
