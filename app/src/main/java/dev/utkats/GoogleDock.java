@@ -14,7 +14,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.database.ContentObserver;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
+import android.provider.Settings;
 import android.view.ViewParent;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
@@ -23,6 +28,7 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.RemoteViews;
 import android.app.PendingIntent;
 import android.app.ActivityOptions;
@@ -40,6 +46,9 @@ final class GoogleDock {
             "com.google.android.apps.gsa.staticplugins.searchwidget.GoogleSearchWidgetProvider");
     private static final String STORE = "utka_google_dock";
     private static final String WIDGET_ID = "widget_id";
+    private static final String ICON_PALETTE = "icon_material_style_and_seed_color";
+    private static final String[] LOGO_IDS = {"googleapp_search_widget_google_logo",
+            "googleapp_premium_widget_logo", "googleapp_shared_oem_google_logo"};
     private static final long IDLE_MS = 4_000;
     private static final long DOCK_LAUNCH_DELAY_MS = 200;
     private static final long HOME_RETURN_DELAY_MS = 200;
@@ -922,9 +931,16 @@ final class GoogleDock {
         private float indicatorAlpha;
         private int indicatorAccessibility;
         private final android.view.ViewTreeObserver.OnPreDrawListener followHotseat = this::followHotseat;
+        private final ContentObserver paletteObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override public void onChange(boolean selfChange) { refreshPalette(); }
+        };
+        private int[] logoIds;
+        private PorterDuffColorFilter logoFilter;
+        private PorterDuffColorFilter appliedLogoFilter;
 
         private boolean followHotseat() {
             refreshWidgetVisibility();
+            tintWidgetLogo();
             if (getParent() != hotseat) {
                 setVisibility(hotseat.getVisibility());
                 setAlpha(hotseat.getAlpha());
@@ -968,12 +984,59 @@ final class GoogleDock {
         void attachWidget(AppWidgetHostView view) {
             if (widget != null) removeView(widget);
             widget = view;
+            logoIds = null;
             addView(view, 0, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             widget.setVisibility(INVISIBLE);
             if (previousWidth > 0 && previousHeight > 0) updateWidgetSize();
             refreshWidgetVisibility();
         }
 
+        private void refreshPalette() {
+            String palette = Settings.System.getString(getContext().getContentResolver(), ICON_PALETTE);
+            String[] colors = palette == null ? new String[0] : palette.split(",");
+            boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+            PorterDuffColorFilter filter = null;
+            if (colors.length >= 6) {
+                // ColorOS stores style, seed, then foreground/background pairs for light and dark.
+                try {
+                    filter = new PorterDuffColorFilter(Integer.parseInt(colors[night ? 4 : 2]),
+                            PorterDuff.Mode.SRC_IN);
+                } catch (NumberFormatException ignored) { }
+            }
+            logoFilter = filter;
+            tintWidgetLogo();
+        }
+
+        private void tintWidgetLogo() {
+            if (widget == null || !widgetReady || widget.getChildCount() == 0) return;
+            if (logoIds == null) {
+                var resources = widget.getChildAt(0).getResources();
+                logoIds = new int[LOGO_IDS.length];
+                for (int index = 0; index < logoIds.length; index++) {
+                    logoIds[index] = resources.getIdentifier(LOGO_IDS[index], "id", LaunchRequest.GOOGLE);
+                }
+            }
+            for (int id : logoIds) {
+                if (id != 0 && widget.findViewById(id) instanceof ImageView logo) {
+                    if (logoFilter != null) {
+                        if (logo.getColorFilter() != logoFilter) logo.setColorFilter(logoFilter);
+                    } else if (appliedLogoFilter != null && logo.getColorFilter() == appliedLogoFilter) {
+                        logo.clearColorFilter();
+                    }
+                }
+            }
+            appliedLogoFilter = logoFilter;
+        }
+
+        @Override
+        protected void onConfigurationChanged(Configuration configuration) {
+            super.onConfigurationChanged(configuration);
+            refreshPalette();
+        }
+
+        // This runs inside the LSPosed launcher hook, with a fallback for firmware without the field.
+        @android.annotation.SuppressLint("SoonBlockedPrivateApi")
         private static java.lang.reflect.Field widgetViewMode() {
             try {
                 var mode = AppWidgetHostView.class.getDeclaredField("mViewMode");
@@ -1208,11 +1271,15 @@ final class GoogleDock {
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            getContext().getContentResolver().registerContentObserver(
+                    Settings.System.getUriFor(ICON_PALETTE), false, paletteObserver);
+            refreshPalette();
             getViewTreeObserver().addOnPreDrawListener(followHotseat);
         }
 
         @Override
         protected void onDetachedFromWindow() {
+            getContext().getContentResolver().unregisterContentObserver(paletteObserver);
             getViewTreeObserver().removeOnPreDrawListener(followHotseat);
             super.onDetachedFromWindow();
         }

@@ -1,15 +1,21 @@
 package dev.utkats;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.app.Notification;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.service.notification.StatusBarNotification;
+import android.os.Process;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.View;
@@ -43,9 +49,11 @@ final class MonochromeIcons {
     private final Field tintAreas;
     private final Field iconTint;
     private final WeakHashMap<View, StatusBarNotification> icons = new WeakHashMap<>();
-    private final WeakHashMap<View, Original> originals = new WeakHashMap<>();
+    private final java.util.Map<View, Original> originals =
+            java.util.Collections.synchronizedMap(new WeakHashMap<>());
     private final SparseArray<Object> dispatchers = new SparseArray<>();
     private Context context;
+    private boolean enabled;
     private boolean reported;
 
     private record Original(Object stock, Object replacement, boolean colorable, int color, ColorStateList tint) { }
@@ -133,7 +141,7 @@ final class MonochromeIcons {
             hooks.add(module.hook(dispatch).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
-                    for (View view : originals.keySet()) updateTint((ImageView) view);
+                    for (View view : patchedViews()) updateTint((ImageView) view);
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                     rollback(e);
                 }
@@ -160,10 +168,13 @@ final class MonochromeIcons {
         try {
             Object pack = entryIcons.invoke(entry);
             if (!(statusIconView.invoke(pack) instanceof View view)) return;
-            if (context == null) context = view.getContext().getApplicationContext();
+            if (context == null) {
+                context = view.getContext().getApplicationContext();
+                enabled = experiment.enabled(context);
+            }
             var notification = (StatusBarNotification) entryNotification.invoke(entry);
             icons.put(view, notification);
-            if (experiment.enabled(context)) apply(view, notification);
+            if (enabled) apply(view, notification);
             else restore(view);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             rollback(e);
@@ -173,7 +184,8 @@ final class MonochromeIcons {
     private void refresh() {
         if (context == null) return;
         try {
-            if (experiment.enabled(context)) {
+            enabled = experiment.enabled(context);
+            if (enabled) {
                 for (var entry : icons.entrySet()) apply(entry.getKey(), entry.getValue());
             } else {
                 restoreAll();
@@ -189,8 +201,16 @@ final class MonochromeIcons {
         if (current == null) return;
         Original previous = originals.get(view);
         if (previous != null && current == previous.replacement()) return;
-        Icon small = notificationIcon(view.getContext(), notification);
-        if (small == null) return;
+        Icon small = null;
+        try {
+            small = notificationIcon(view.getContext(), notification);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(TAG, "Could not normalize the status icon for " + notification.getPackageName(), e);
+        }
+        if (small == null) {
+            restore(view);
+            return;
+        }
         boolean wasColorable = previous == null ? colorable.getBoolean(view) : previous.colorable();
         int oldColor = previous == null ? (int) getStaticColor.invoke(view) : previous.color();
         ColorStateList oldTint = previous == null ? ((ImageView) view).getImageTintList() : previous.tint();
@@ -221,6 +241,7 @@ final class MonochromeIcons {
     }
 
     private Icon notificationIcon(Context context, StatusBarNotification event) throws ReflectiveOperationException {
+        if (isSystemNotification(context, event)) return null;
         var notification = event.getNotification();
         // ColorOS can replace getSmallIcon() with the launcher icon. It saves the
         // app's actual small icon in this extra before performing that replacement.
@@ -232,9 +253,19 @@ final class MonochromeIcons {
         if (image == null) return null;
         if (image instanceof AdaptiveIconDrawable adaptive) {
             image = adaptive.getMonochrome() == null ? adaptive.getForeground() : adaptive.getMonochrome();
-            if (image == null) return genericIcon();
+            if (image == null) return null;
         }
         return alphaMask(image, context);
+    }
+
+    private static boolean isSystemNotification(Context context, StatusBarNotification event) {
+        if (event.getUid() % 100_000 < Process.FIRST_APPLICATION_UID) return true;
+        try {
+            int flags = context.getPackageManager().getApplicationInfo(event.getPackageName(), 0).flags;
+            return (flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     private static Icon alphaMask(Drawable source, Context context) {
@@ -247,25 +278,46 @@ final class MonochromeIcons {
             float scale = (float) size / Math.max(width, height);
             int w = Math.round(width * scale);
             int h = Math.round(height * scale);
-            source.setBounds((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2);
+            int left = (size - w) / 2;
+            int top = (size - h) / 2;
+            source.setBounds(left, top, left + w, top + h);
             source.draw(new Canvas(bitmap));
         } finally {
             source.setBounds(previous);
         }
-        int margin = size / 8;
-        int edge = size - 1 - margin;
-        if ((bitmap.getPixel(margin, margin) >>> 24) > 224
-                && (bitmap.getPixel(edge, margin) >>> 24) > 224
-                && (bitmap.getPixel(margin, edge) >>> 24) > 224
-                && (bitmap.getPixel(edge, edge) >>> 24) > 224) {
-            return genericIcon();
+        int[] pixels = new int[size * size];
+        bitmap.getPixels(pixels, 0, size, 0, 0, size, size);
+        Rect ink = new Rect(size, size, 0, 0);
+        int opaque = 0;
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int alpha = pixels[y * size + x] >>> 24;
+                if (alpha >= 32) {
+                    ink.left = Math.min(ink.left, x);
+                    ink.top = Math.min(ink.top, y);
+                    ink.right = Math.max(ink.right, x + 1);
+                    ink.bottom = Math.max(ink.bottom, y + 1);
+                }
+                if (alpha >= 224) opaque++;
+            }
         }
-        new Canvas(bitmap).drawColor(android.graphics.Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN);
-        return Icon.createWithBitmap(bitmap);
-    }
-
-    private static Icon genericIcon() {
-        return Icon.createWithResource("android", android.R.drawable.stat_notify_more);
+        if (ink.isEmpty() || opaque >= 0.92f * ink.width() * ink.height()) {
+            bitmap.recycle();
+            return null;
+        }
+        ink.inset(-1, -1);
+        ink.intersect(0, 0, size, size);
+        float scale = 0.82f * size / Math.max(ink.width(), ink.height());
+        float halfWidth = ink.width() * scale / 2;
+        float halfHeight = ink.height() * scale / 2;
+        float center = size / 2f;
+        Bitmap mask = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(mask);
+        canvas.drawBitmap(bitmap, ink, new android.graphics.RectF(center - halfWidth, center - halfHeight,
+                center + halfWidth, center + halfHeight), new Paint(Paint.FILTER_BITMAP_FLAG));
+        canvas.drawColor(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        bitmap.recycle();
+        return Icon.createWithBitmap(mask);
     }
 
     private void restore(View view) throws ReflectiveOperationException {
@@ -291,8 +343,14 @@ final class MonochromeIcons {
         view.setImageTintList(ColorStateList.valueOf(tint));
     }
 
+    private java.util.List<View> patchedViews() {
+        synchronized (originals) {
+            return new java.util.ArrayList<>(originals.keySet());
+        }
+    }
+
     private void restoreAll() {
-        for (var view : new java.util.ArrayList<>(originals.keySet())) {
+        for (var view : patchedViews()) {
             try {
                 restore(view);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -303,6 +361,7 @@ final class MonochromeIcons {
     }
 
     private void rollback(Throwable cause) {
+        enabled = false;
         experiment.failed(cause);
         restoreAll();
     }

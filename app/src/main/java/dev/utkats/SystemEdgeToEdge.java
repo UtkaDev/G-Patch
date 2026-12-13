@@ -8,20 +8,32 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.database.ContentObserver;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager.LayoutParams;
 import io.github.libxposed.api.XposedModule;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 final class SystemEdgeToEdge {
     private static final String TAG = "UtkaTS";
     private static final String RECOVERY_KEY = "utka_edge_to_edge_recovery";
+    private static final String DISABLE_KEY = "utka_edge_to_edge_disabled";
+    private static final String NAVIGATION_MODE = "navigation_mode";
     private static final long ENFORCE_EDGE_TO_EDGE = 309578419L;
+    private static final long DISABLE_OPT_OUT_EDGE_TO_EDGE = 377864165L;
+    private static final int WINDOWING_MODE_FULLSCREEN = 1;
+    private static final int SYSTEM_BARS = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
     private static final Set<String> CRITICAL_PACKAGES = Set.of("android", "com.android.systemui",
             "com.android.settings", "com.android.launcher", "com.android.permissioncontroller",
             "com.google.android.permissioncontroller", "dev.utkats");
@@ -29,6 +41,7 @@ final class SystemEdgeToEdge {
     private final Set<String> checking = ConcurrentHashMap.newKeySet();
     private final Set<String> excluded = ConcurrentHashMap.newKeySet();
     private volatile long enabledGeneration;
+    private volatile boolean gestureNavigation;
     private long previousGeneration;
     private Handler main;
     private Context context;
@@ -53,32 +66,137 @@ final class SystemEdgeToEdge {
         var services = loader.loadClass("com.android.server.SystemServiceManager");
         var trace = loader.loadClass("com.android.server.utils.TimingsTraceAndSlog");
         var bootPhase = services.getDeclaredMethod("startBootPhase", trace, int.class);
-        var boot = module.hook(bootPhase).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+        var policy = loader.loadClass("com.android.server.wm.DisplayPolicy");
+        var window = loader.loadClass("com.android.server.wm.WindowState");
+        var adjust = policy.getDeclaredMethod("adjustWindowParamsLw", window, LayoutParams.class);
+        var bars = policy.getDeclaredMethod("updateSystemBarsLw", window, int.class);
+        var owningPackage = window.getDeclaredMethod("getOwningPackage");
+        var owningUid = window.getDeclaredMethod("getOwningUid");
+        var windowingMode = loader.loadClass("com.android.server.wm.ConfigurationContainer")
+                .getDeclaredMethod("getWindowingMode");
+        var getAttrs = window.getDeclaredMethod("getAttrs");
+        var isVisible = window.getDeclaredMethod("isVisible");
+        var display = field(policy, "mDisplayContent");
+        var imeWindow = field(display.getType(), "mInputMethodWindow");
+        for (var method : new Method[]{owningPackage, owningUid, windowingMode, getAttrs, isVisible}) {
+            method.setAccessible(true);
+        }
+        int statusBackground = WindowInsetsController.class.getField("APPEARANCE_OPAQUE_STATUS_BARS").getInt(null)
+                | WindowInsetsController.class.getField("APPEARANCE_SEMI_TRANSPARENT_STATUS_BARS").getInt(null);
+        int navBackground = WindowInsetsController.class.getField("APPEARANCE_OPAQUE_NAVIGATION_BARS").getInt(null)
+                | WindowInsetsController.class.getField("APPEARANCE_SEMI_TRANSPARENT_NAVIGATION_BARS").getInt(null)
+                | WindowInsetsController.class.getField("APPEARANCE_TRANSLUCENT_OPAQUE_NAVIGATION_BARS").getInt(null);
+        var hooks = new java.util.ArrayList<XposedModule.HookHandle>();
+        hooks.add(module.hook(bootPhase).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
             if ((int) chain.getArg(1) == 1000) initialize();
             return result;
-        });
+        }));
         try {
-            module.hook(disabled).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            hooks.add(module.hook(disabled).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 long generation = enabledGeneration;
                 if (generation == 0 || !(result instanceof long[] changes)
                         || !(chain.getArg(0) instanceof ApplicationInfo app) || !eligible(app)) return result;
-                for (int i = 0; i < changes.length; i++) {
-                    if (changes[i] != ENFORCE_EDGE_TO_EDGE) continue;
-                    long[] filtered = new long[changes.length - 1];
-                    System.arraycopy(changes, 0, filtered, 0, i);
-                    System.arraycopy(changes, i + 1, filtered, i, filtered.length - i);
-                    monitor(app.packageName, generation);
-                    return filtered;
+                long[] filtered = new long[changes.length];
+                int count = 0;
+                for (long change : changes) {
+                    if (change != ENFORCE_EDGE_TO_EDGE && change != DISABLE_OPT_OUT_EDGE_TO_EDGE) {
+                        filtered[count++] = change;
+                    }
+                }
+                if (count == changes.length) return result;
+                monitor(app.packageName, generation);
+                return java.util.Arrays.copyOf(filtered, count);
+            }));
+            hooks.add(module.hook(adjust).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                long generation = enabledGeneration;
+                Object target = chain.getArg(0);
+                var attrs = (LayoutParams) chain.getArg(1);
+                if (generation != 0 && target != null && isMainWindow(attrs)
+                        && (int) windowingMode.invoke(target) == WINDOWING_MODE_FULLSCREEN) {
+                    String name = (String) owningPackage.invoke(target);
+                    if (eligible(name, (int) owningUid.invoke(target))) {
+                        attrs.setFitInsetsTypes(attrs.getFitInsetsTypes() & ~SYSTEM_BARS);
+                        if (attrs.layoutInDisplayCutoutMode != LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
+                            attrs.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                        }
+                        monitor(name, generation);
+                    }
+                }
+                return chain.proceed();
+            }));
+            hooks.add(module.hook(bars).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                int appearance = (int) chain.proceed();
+                Object target = chain.getArg(0);
+                if (enabledGeneration == 0 || target == null
+                        || (int) windowingMode.invoke(target) != WINDOWING_MODE_FULLSCREEN) return appearance;
+                var attrs = (LayoutParams) getAttrs.invoke(target);
+                if (!isMainWindow(attrs)
+                        || !eligible((String) owningPackage.invoke(target), (int) owningUid.invoke(target))) {
+                    return appearance;
+                }
+                Object ime = imeWindow.get(display.get(chain.getThisObject()));
+                int background = statusBackground;
+                if (gestureNavigation && (ime == null || !(boolean) isVisible.invoke(ime))) {
+                    background |= navBackground;
+                }
+                return appearance & ~background;
+            }));
+        } catch (RuntimeException | LinkageError e) {
+            for (var hook : hooks) hook.unhook();
+            throw e;
+        }
+        Log.i(TAG, "System edge-to-edge compatibility hook installed");
+        try {
+            hookColorOs(loader);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            Log.w(TAG, "ColorOS edge-to-edge process hooks unavailable", e);
+        }
+    }
+
+    private void hookColorOs(ClassLoader loader) throws ReflectiveOperationException {
+        String wm = "com.android.server.wm.";
+        var process = loader.loadClass(wm + "WindowProcessController");
+        var processInfo = field(process, "mInfo");
+        var optOut = loader.loadClass(wm + "OplusAppSwitchManagerService")
+                .getDeclaredMethod("preBindApplicationInfo", process, ApplicationInfo.class);
+        var nav = loader.loadClass(wm + "OplusNavBarBgSystemServer")
+                .getDeclaredMethod("preBindApplicationInfo", process, Bundle.class);
+        var optOutHook = module.hook(optOut).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            if (enabledGeneration != 0 && chain.getArg(1) instanceof ApplicationInfo app && eligible(app)) {
+                return null;
+            }
+            return chain.proceed();
+        });
+        try {
+            module.hook(nav).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                if (enabledGeneration != 0 && gestureNavigation
+                        && processInfo.get(chain.getArg(0)) instanceof ApplicationInfo app && eligible(app)
+                        && chain.getArg(1) instanceof Bundle config) {
+                    // Disable the solid strip ColorOS samples and draws inside the client window.
+                    config.putBoolean("global_enable_all_thirdapp", false);
+                    config.remove("navbar_application_name");
                 }
                 return result;
             });
         } catch (RuntimeException | LinkageError e) {
-            boot.unhook();
+            optOutHook.unhook();
             throw e;
         }
-        Log.i(TAG, "System edge-to-edge compatibility hook installed");
+        Log.i(TAG, "ColorOS edge-to-edge process hooks installed");
+    }
+
+    private static Field field(Class<?> type, String name) throws NoSuchFieldException {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static boolean isMainWindow(LayoutParams attrs) {
+        return attrs.type == LayoutParams.TYPE_BASE_APPLICATION && attrs.x == 0 && attrs.y == 0
+                && attrs.width == LayoutParams.MATCH_PARENT && attrs.height == LayoutParams.MATCH_PARENT;
     }
 
     private void initialize() {
@@ -91,6 +209,13 @@ final class SystemEdgeToEdge {
             context.registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context receiver, Intent intent) { refresh(); }
             }, new IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED);
+            var observer = new ContentObserver(main) {
+                @Override public void onChange(boolean selfChange) { refresh(); }
+            };
+            context.getContentResolver().registerContentObserver(Settings.Global.getUriFor(DISABLE_KEY),
+                    false, observer);
+            context.getContentResolver().registerContentObserver(Settings.Secure.getUriFor(NAVIGATION_MODE),
+                    false, observer);
             main.post(this::refresh);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Log.w(TAG, "System edge-to-edge rolled back: could not read configuration", e);
@@ -102,11 +227,13 @@ final class SystemEdgeToEdge {
         try {
             UserManager users = context.getSystemService(UserManager.class);
             if (users == null || !users.isUserUnlocked()) return;
+            gestureNavigation = Settings.Secure.getInt(context.getContentResolver(), NAVIGATION_MODE, 0) == 2;
             if (remote == null) {
                 remote = module.getRemotePreferences(UtkaApplication.PREFERENCE_GROUP);
                 remote.registerOnSharedPreferenceChangeListener(listener);
             }
-            long requested = remote.getLong(PatchSettings.EDGE_TO_EDGE, 0);
+            long requested = Settings.Global.getInt(context.getContentResolver(), DISABLE_KEY, 0) == 0
+                    ? remote.getLong(PatchSettings.EDGE_TO_EDGE, 0) : 0;
             if (requested == previousGeneration) return;
             previousGeneration = requested;
             enabledGeneration = 0;
@@ -134,11 +261,13 @@ final class SystemEdgeToEdge {
         }
     }
 
+    private boolean eligible(String name, int uid) {
+        return uid % 100_000 >= Process.FIRST_APPLICATION_UID
+                && name != null && !CRITICAL_PACKAGES.contains(name) && !excluded.contains(name);
+    }
+
     private boolean eligible(ApplicationInfo app) {
-        return app.targetSdkVersion < 35 && app.uid % 100_000 >= Process.FIRST_APPLICATION_UID
-                && (app.flags & ApplicationInfo.FLAG_PERSISTENT) == 0
-                && app.packageName != null && !CRITICAL_PACKAGES.contains(app.packageName)
-                && !excluded.contains(app.packageName);
+        return (app.flags & ApplicationInfo.FLAG_PERSISTENT) == 0 && eligible(app.packageName, app.uid);
     }
 
     private void monitor(String packageName, long generation) {

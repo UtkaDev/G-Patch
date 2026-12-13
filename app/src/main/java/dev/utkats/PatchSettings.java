@@ -101,6 +101,15 @@ public final class PatchSettings extends ContentProvider {
         return null;
     }
 
+    static Long readMonochromeGeneration(Context context) {
+        try {
+            Bundle result = context.getContentResolver().call(URI, "read", null, null);
+            return result == null || !result.containsKey(MONO_ICONS) ? null : result.getLong(MONO_ICONS);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     @Override
     public boolean onCreate() { return true; }
 
@@ -120,6 +129,9 @@ public final class PatchSettings extends ContentProvider {
         result.putBoolean(DOCK_STACKED, local(getContext(), DOCK_STACKED));
         result.putBoolean(PHONE_AUDIO, local(getContext(), PHONE_AUDIO));
         result.putBoolean(GOOGLE_SANS, local(getContext(), GOOGLE_SANS));
+        if ("com.android.systemui".equals(caller)) {
+            result.putLong(MONO_ICONS, experimentGeneration(getContext(), MONO_ICONS));
+        }
         return result;
     }
 

@@ -6,8 +6,8 @@ android {
     defaultConfig {
         minSdk 35
         targetSdk 35
-        versionCode 44
-        versionName '1.3.17'
+        versionCode 45
+        versionName '1.3.18'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
