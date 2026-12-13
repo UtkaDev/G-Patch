@@ -41,6 +41,7 @@ public final class UtkaModule extends XposedModule {
         String packageName = param.getPackageName();
         if ("com.android.systemui".equals(packageName) && packageName.equals(processName)) {
             MonochromeIcons.install(this, param.getClassLoader());
+            TransparentSystemBars.install(this, param.getClassLoader());
         }
         if ((packageName.equals(processName) && !"android".equals(packageName))
                 || (LaunchRequest.GOOGLE.equals(packageName) && (packageName + ":googleapp").equals(processName))) {
