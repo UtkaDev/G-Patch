@@ -22,8 +22,12 @@ import android.view.WindowManager.LayoutParams;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 final class SystemEdgeToEdge {
     private static final String TAG = "UtkaTS";
@@ -163,6 +167,12 @@ final class SystemEdgeToEdge {
                 .getDeclaredMethod("preBindApplicationInfo", process, ApplicationInfo.class);
         var nav = loader.loadClass(wm + "OplusNavBarBgSystemServer")
                 .getDeclaredMethod("preBindApplicationInfo", process, Bundle.class);
+        var packageManager = loader.loadClass("android.content.pm.PackageManagerInternal");
+        var getService = loader.loadClass("com.android.server.LocalServices").getMethod("getService", Class.class);
+        var getPackage = packageManager.getMethod("getPackage", String.class);
+        var getActivities = getPackage.getReturnType().getMethod("getActivities");
+        var getActivityName = loader.loadClass("com.android.internal.pm.pkg.component.ParsedComponent")
+                .getMethod("getName");
         var optOutHook = module.hook(optOut).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
             if (enabledGeneration != 0 && chain.getArg(1) instanceof ApplicationInfo app && eligible(app)) {
                 return null;
@@ -175,9 +185,17 @@ final class SystemEdgeToEdge {
                 if (enabledGeneration != 0 && gestureNavigation
                         && processInfo.get(chain.getArg(0)) instanceof ApplicationInfo app && eligible(app)
                         && chain.getArg(1) instanceof Bundle config) {
-                    // Disable the solid strip ColorOS samples and draws inside the client window.
-                    config.putBoolean("global_enable_all_thirdapp", false);
-                    config.remove("navbar_application_name");
+                    try {
+                        Object packages = getService.invoke(null, packageManager);
+                        if (packages != null) {
+                            Object pkg = getPackage.invoke(packages, app.packageName);
+                            if (pkg != null && getActivities.invoke(pkg) instanceof List<?> activities) {
+                                applyGesturePolicy(config, activities, getActivityName);
+                            }
+                        }
+                    } catch (ReflectiveOperationException | RuntimeException | JSONException e) {
+                        Log.w(TAG, "Could not configure transparent gestures for " + app.packageName, e);
+                    }
                 }
                 return result;
             });
@@ -186,6 +204,31 @@ final class SystemEdgeToEdge {
             throw e;
         }
         Log.i(TAG, "ColorOS edge-to-edge process hooks installed");
+    }
+
+    private static void applyGesturePolicy(Bundle config, List<?> activities, Method activityName)
+            throws ReflectiveOperationException, JSONException {
+        if (activities.isEmpty()) return;
+        String edgeKey = "activity_enforceedge_list";
+        String backgroundKey = "activity_black_list";
+        String stockEdge = config.getString(edgeKey, "");
+        String stockBackground = config.getString(backgroundKey, "");
+        JSONArray edge = stockEdge.isEmpty() ? new JSONArray() : new JSONArray(stockEdge);
+        JSONArray background = stockBackground.isEmpty() ? new JSONArray() : new JSONArray(stockBackground);
+        for (Object activity : activities) {
+            String name = (String) activityName.invoke(activity);
+            // ColorOS policy bits 1 and 2 enforce edge-to-edge and suppress the bottom
+            // navigation inset delivered to the activity. The keyboard has its own inset.
+            edge.put(new JSONObject().put("activity_name", name).put("base_only", true).put("policy_flag", 3));
+            // The bar stays visible while ColorOS's color-sampling background is disabled.
+            background.put(new JSONObject().put("activity_name", name).put("base_only", true));
+        }
+        String edgePolicy = edge.toString();
+        String backgroundPolicy = background.toString();
+        if (edgePolicy.length() + backgroundPolicy.length() > 128_000) return;
+        config.putBoolean("global_enable_all_thirdapp", true);
+        config.putString(edgeKey, edgePolicy);
+        config.putString(backgroundKey, backgroundPolicy);
     }
 
     private static Field field(Class<?> type, String name) throws NoSuchFieldException {
