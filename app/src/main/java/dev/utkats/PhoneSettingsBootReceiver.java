@@ -11,5 +11,17 @@ public final class PhoneSettingsBootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action) || Intent.ACTION_BOOT_COMPLETED.equals(action)) {
             PatchSettings.grantPhoneAccess(context);
         }
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            var pending = goAsync();
+            UtkaApplication.BACKGROUND.execute(() -> {
+                try {
+                    if (Diagnostics.previouslyAuthorized(context) && UtkaApplication.missingScope(context).isEmpty()) {
+                        DiagnosticsService.ensureRunning(context);
+                    }
+                } finally {
+                    pending.finish();
+                }
+            });
+        }
     }
 }

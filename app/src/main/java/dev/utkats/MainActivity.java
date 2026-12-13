@@ -1,6 +1,17 @@
 package dev.utkats;
 
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import androidx.core.content.FileProvider;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.shape.MaterialShapeDrawable;
+import com.google.android.material.shape.ShapeAppearanceModel;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -26,6 +37,17 @@ public final class MainActivity extends AppCompatActivity {
     private final java.util.Map<String, MaterialSwitch> dockModeSwitches = new java.util.HashMap<>();
     private TextView assistantStatus;
     private TextView phoneAudioStatus;
+    private LinearLayout permissionsCard;
+    private LinearLayout features;
+    private TextView rootStatus;
+    private TextView scopeStatus;
+    private TextView logStatus;
+    private MaterialButton checkButton;
+    private boolean checking;
+    private boolean rootGranted;
+    private boolean foreground;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable checkScope = () -> refreshAccess(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -33,13 +55,12 @@ public final class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         PatchSettings.migrate(this);
         PatchSettings.grantPhoneAccess(this);
-        updateInstalledFont();
 
         var scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         var content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(24), dp(24), dp(24), dp(24));
+        content.setPadding(dp(16), dp(20), dp(16), dp(24));
         scroll.addView(content);
         setContentView(scroll);
         ViewCompat.setOnApplyWindowInsetsListener(scroll, (view, insets) -> {
@@ -49,23 +70,14 @@ public final class MainActivity extends AppCompatActivity {
             return insets;
         });
 
-        TextView title = label("Utka G-Patch", 36, true);
-        content.addView(title);
-        content.addView(label("For ColorOS 16+", 15, false));
-
-        var card = new MaterialCardView(this);
-        card.setRadius(dp(24));
-        card.setStrokeWidth(0);
-        card.setCardBackgroundColor(ColorStateList.valueOf(MaterialColors.getColor(
-                card, com.google.android.material.R.attr.colorSurfaceContainerHigh)));
-        var cardLayout = new LinearLayout(this);
-        cardLayout.setOrientation(LinearLayout.VERTICAL);
-        cardLayout.setPadding(dp(20), dp(20), dp(20), dp(20));
-        card.addView(cardLayout);
-        var cardParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardParams.topMargin = dp(24);
-        content.addView(card, cardParams);
+        addHeader(content);
+        permissionsCard = addCard(content);
+        addAccessGate();
+        features = new LinearLayout(this);
+        features.setOrientation(LinearLayout.VERTICAL);
+        features.setVisibility(View.GONE);
+        content.addView(features);
+        var cardLayout = addCard(features);
 
         addToggle(cardLayout, "Circle to Search", PatchSettings.CTS);
         addSpaced(cardLayout, label("Удерживайте полоску жестов, чтобы искать по содержимому экрана.", 16, false));
@@ -83,25 +95,32 @@ public final class MainActivity extends AppCompatActivity {
         });
         addSpaced(cardLayout, settings);
 
-        addToggle(content, "Scroll to Translate", PatchSettings.TRANSLATE);
-        addSpaced(content, label("Включает штатный перевод с прокруткой в совместимых сборках Google. При запуске Android запрашивает захват всего экрана.", 14, false));
-        addToggle(content, "Поиск Google в доке", PatchSettings.GOOGLE_DOCK);
-        addSpaced(content, label("Показывает виджет приложения Google в доке. При выключении ярлыки возвращаются на свои места.", 14, false));
-        addToggle(content, "Google Swipe Dock-to-Dock", PatchSettings.DOCK_SWIPE);
-        addSpaced(content, label("Свайп вверх по поиску открывает ярлыки на 4 секунды. Работает в режиме замены дока.", 14, false));
-        addToggle(content, "Google Dock & Stock Apps Dock", PatchSettings.DOCK_STACKED);
-        addSpaced(content, label("Показывает поиск над штатным рядом ярлыков и скрывает точки страниц.", 14, false));
-        addToggle(content, "Phone Audio Emoji-Patch", PatchSettings.PHONE_AUDIO);
+        separator(cardLayout);
+        addToggle(cardLayout, "Scroll to Translate", PatchSettings.TRANSLATE);
+        addSpaced(cardLayout, label("Включает штатный перевод с прокруткой в совместимых сборках Google. При запуске Android запрашивает захват всего экрана.", 14, false));
+        var dockCard = addCard(features);
+        addToggle(dockCard, "Поиск Google в доке", PatchSettings.GOOGLE_DOCK);
+        addSpaced(dockCard, label("Показывает виджет приложения Google в доке. При выключении ярлыки возвращаются на свои места.", 14, false));
+        addToggle(dockCard, "Google Swipe Dock-to-Dock", PatchSettings.DOCK_SWIPE);
+        addSpaced(dockCard, label("Свайп вверх по поиску открывает ярлыки на 4 секунды. Работает в режиме замены дока.", 14, false));
+        addToggle(dockCard, "Google Dock & Stock Apps Dock", PatchSettings.DOCK_STACKED);
+        addSpaced(dockCard, label("Показывает поиск над штатным рядом ярлыков и скрывает точки страниц.", 14, false));
+        var phoneCard = addCard(features);
+        addToggle(phoneCard, "Phone Audio Emoji", PatchSettings.PHONE_AUDIO);
         phoneAudioStatus = label("", 14, false);
-        addSpaced(content, phoneAudioStatus);
-        addToggle(content, "System Google Sans Font", PatchSettings.GOOGLE_SANS);
-        addSpaced(content, label("На поддерживаемой ColorOS меняет системный шрифт через root. В остальных случаях шрифт применяется в выбранных приложениях LSPosed.", 14, false));
-        addSpaced(content, label("В LSPosed отметьте «Интерфейс системы», Google и «Рабочий стол». После изменения области действия перезагрузите телефон.", 14, false));
+        addSpaced(phoneCard, phoneAudioStatus);
+
+        var fontCard = addCard(features);
+        addToggle(fontCard, "System Google Sans Font", PatchSettings.GOOGLE_SANS);
+        addSpaced(fontCard, label("На поддерживаемой ColorOS меняет системный шрифт через root. В остальных случаях шрифт применяется в выбранных приложениях LSPosed.", 14, false));
+        addLogs();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        foreground = true;
+        refreshAccess(true);
         String assistant = Settings.Secure.getString(getContentResolver(), "assistant");
         assistantStatus.setText(LaunchRequest.isGoogle(assistant)
                 ? "Выбран помощник Google" : "Выберите Google как помощника");
@@ -113,6 +132,243 @@ public final class MainActivity extends AppCompatActivity {
                     : "Включает штатные звуковые эмодзи в совместимой сборке. Добавьте «Телефон Google» в область действия LSPosed и перезапустите его после смены настройки.");
         } catch (PackageManager.NameNotFoundException e) {
             phoneAudioStatus.setText("Установите «Телефон Google» со штатными звуковыми эмодзи.");
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        foreground = false;
+        handler.removeCallbacks(checkScope);
+        super.onPause();
+    }
+
+    private void addHeader(LinearLayout parent) {
+        var card = newCard(com.google.android.material.R.attr.colorPrimaryContainer);
+        var panel = new FrameLayout(this);
+        card.addView(panel);
+        addShape(panel, 70, 22, 14, 10, 25, com.google.android.material.R.attr.colorTertiaryContainer);
+        addShape(panel, 46, 21, 52, 4, -12, com.google.android.material.R.attr.colorSecondaryContainer);
+        var copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setPadding(dp(20), dp(20), dp(20), dp(20));
+        panel.addView(copy);
+        int color = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnPrimaryContainer, 0);
+        var title = label("Utka G-Patch", 32, true);
+        title.setTextColor(color);
+        copy.addView(title);
+        var subtitle = label("For ColorOS 16+", 16, false);
+        subtitle.setTextColor(color);
+        copy.addView(subtitle);
+        String version = "";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // PackageManager always resolves the running application.
+        }
+        String release = "Pre-Release";
+        var badgeText = new android.text.SpannableString(version + "  ·  " + release);
+        badgeText.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),
+                badgeText.length() - release.length(), badgeText.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        var badge = label("", 14, false);
+        badge.setText(badgeText);
+        badge.setTextColor(color);
+        addSpaced(copy, badge);
+        parent.addView(card, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addShape(FrameLayout panel, int size, int corner, int top, int end,
+            float rotation, int color) {
+        var view = new View(this);
+        var shape = new MaterialShapeDrawable(ShapeAppearanceModel.builder().setAllCornerSizes(dp(corner)).build());
+        shape.setFillColor(ColorStateList.valueOf(MaterialColors.getColor(this, color, 0)));
+        view.setBackground(shape);
+        view.setRotation(rotation);
+        var params = new FrameLayout.LayoutParams(dp(size), dp(size), Gravity.TOP | Gravity.END);
+        params.topMargin = dp(top);
+        params.setMarginEnd(dp(end));
+        panel.addView(view, params);
+    }
+
+    private MaterialCardView newCard(int background) {
+        var card = new MaterialCardView(this);
+        card.setRadius(dp(24));
+        card.setStrokeWidth(0);
+        card.setCardElevation(0);
+        card.setCardBackgroundColor(MaterialColors.getColor(this, background, 0));
+        return card;
+    }
+
+    private LinearLayout addCard(LinearLayout parent) {
+        var card = newCard(com.google.android.material.R.attr.colorSurfaceContainerHigh);
+        var body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(18), dp(14), dp(18), dp(18));
+        card.addView(body);
+        var params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(12);
+        parent.addView(card, params);
+        return body;
+    }
+
+    private void separator(LinearLayout parent) {
+        var divider = new com.google.android.material.divider.MaterialDivider(this);
+        addSpaced(parent, divider);
+    }
+
+    private void addAccessGate() {
+        permissionsCard.addView(label("Настройка доступа", 23, true));
+        rootStatus = label("Root · проверка", 16, false);
+        scopeStatus = label("LSPosed · проверка", 16, false);
+        addSpaced(permissionsCard, rootStatus);
+        addSpaced(permissionsCard, scopeStatus);
+        addSpaced(permissionsCard, label("Разрешите root для Utka G-Patch. В LSPosed включите модуль и отметьте указанные пункты.", 14, false));
+        checkButton = new MaterialButton(this);
+        checkButton.setText("Проверить доступ");
+        checkButton.setOnClickListener(view -> refreshAccess(true));
+        addSpaced(permissionsCard, checkButton);
+    }
+
+    private void refreshAccess(boolean checkRoot) {
+        if (checking || !foreground) return;
+        checking = true;
+        handler.removeCallbacks(checkScope);
+        checkButton.setEnabled(false);
+        boolean hadRoot = rootGranted;
+        boolean wasOpen = features.getVisibility() == View.VISIBLE;
+        UtkaApplication.BACKGROUND.execute(() -> {
+            boolean root = checkRoot ? Diagnostics.checkRoot(this) : hadRoot;
+            var missing = UtkaApplication.missingScope(this);
+            boolean access = root && missing.isEmpty();
+            boolean startLogs = access && (checkRoot || !wasOpen);
+            boolean logging = startLogs && Diagnostics.start(this);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                checking = false;
+                rootGranted = root;
+                checkButton.setEnabled(true);
+                rootStatus.setText(root ? "Root · выдан" : "Root · требуется");
+                scopeStatus.setText(missing.isEmpty() ? "LSPosed · настроен" :
+                        "LSPosed · отметьте в области действия\n" + String.join("\n", missing));
+                boolean opening = access && features.getVisibility() != View.VISIBLE;
+                ((View) permissionsCard.getParent()).setVisibility(access ? View.GONE : View.VISIBLE);
+                features.setVisibility(access ? View.VISIBLE : View.GONE);
+                if (access && (startLogs || opening)) DiagnosticsService.ensureRunning(this);
+                if (startLogs) logStatus.setText(logging ? "Запись активна в Pre-Release." :
+                        "Журнал пока недоступен. Откройте Logs для повторной попытки.");
+                if (opening) updateInstalledFont();
+                if (foreground) handler.postDelayed(checkScope, access ? 10_000 : 1_500);
+            });
+        });
+    }
+
+    private void addLogs() {
+        var card = addCard(features);
+        var enabled = new MaterialSwitch(this);
+        enabled.setText("Logs");
+        enabled.setTextSize(18);
+        enabled.setChecked(true);
+        enabled.setEnabled(false);
+        card.addView(enabled, new LinearLayout.LayoutParams(-1, dp(48)));
+        logStatus = label("Автоматическая запись в Pre-Release.", 14, false);
+        addSpaced(card, logStatus);
+        var buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        var open = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        open.setText("Open Logs");
+        open.setOnClickListener(view -> prepareLogs(false));
+        buttons.addView(open, new LinearLayout.LayoutParams(0, -2, 1));
+        var send = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        send.setIconResource(R.drawable.ic_send);
+        send.setIconPadding(0);
+        send.setContentDescription("Send Logs");
+        send.setOnClickListener(view -> prepareLogs(true));
+        var params = new LinearLayout.LayoutParams(dp(64), -2);
+        params.setMarginStart(dp(8));
+        buttons.addView(send, params);
+        addSpaced(card, buttons);
+    }
+
+    private void prepareLogs(boolean send) {
+        UtkaApplication.BACKGROUND.execute(() -> {
+            try {
+                var file = Diagnostics.snapshot(this, !send);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !foreground) return;
+                    if (send) showSendOptions(file);
+                    else openLogFolder();
+                });
+            } catch (java.io.IOException e) {
+                runOnUiThread(() -> Toast.makeText(this, "Не удалось открыть журнал", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void openLogFolder() {
+        var files = new java.util.ArrayList<java.io.File>();
+        for (int index = 0; index < Diagnostics.FILE_COUNT; index++) {
+            var file = new java.io.File(Diagnostics.exports(this), Diagnostics.fileName(index));
+            if (file.isFile()) files.add(file);
+        }
+        String[] names = files.stream().map(java.io.File::getName).toArray(String[]::new);
+        new MaterialAlertDialogBuilder(this).setTitle("Utka G-Patch Logs")
+                .setItems(names, (dialog, which) -> openLog(files.get(which)))
+                .setNegativeButton("Закрыть", null).show();
+    }
+
+    private void openLog(java.io.File file) {
+        UtkaApplication.BACKGROUND.execute(() -> {
+            try {
+                String log = new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                runOnUiThread(() -> {
+                    if (!foreground || isDestroyed()) return;
+                    var text = label(log, 12, false);
+                    text.setTypeface(Typeface.MONOSPACE);
+                    text.setTextIsSelectable(true);
+                    var scroll = new ScrollView(this);
+                    scroll.setPadding(dp(16), dp(12), dp(16), dp(12));
+                    scroll.addView(text);
+                    new MaterialAlertDialogBuilder(this).setTitle(file.getName()).setView(scroll)
+                            .setNeutralButton("Назад к логам", (dialog, which) -> openLogFolder())
+                            .setPositiveButton("Закрыть", null).show();
+                });
+            } catch (java.io.IOException e) {
+                runOnUiThread(() -> Toast.makeText(this, "Не удалось открыть журнал", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void showSendOptions(java.io.File file) {
+        new MaterialAlertDialogBuilder(this).setTitle("Send Logs")
+                .setMessage("Откройте чат разработчика или прикрепите последний журнал через меню отправки Telegram.")
+                .setNegativeButton("Отмена", null)
+                .setNeutralButton("Открыть чат", (dialog, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("about:blank")));
+                    } catch (ActivityNotFoundException e) {
+                        Toast.makeText(this, "Telegram недоступен", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setPositiveButton("Прикрепить", (dialog, which) -> shareLog(file))
+                .show();
+    }
+
+    private void shareLog(java.io.File file) {
+        var intent = new Intent(Intent.ACTION_SEND);
+        Uri uri = FileProvider.getUriForFile(this, "dev.utkats.logfiles", file);
+        intent.setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setClipData(ClipData.newRawUri(file.getName(), uri));
+        for (String telegram : new String[] {"org.telegram.messenger", "org.telegram.messenger.web",
+                "org.telegram.messenger.beta"}) {
+            intent.setPackage(telegram);
+            if (intent.resolveActivity(getPackageManager()) != null) break;
+            intent.setPackage(null);
+        }
+        try {
+            startActivity(Intent.createChooser(intent, "Utka G-Patch Logs"));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Приложение для открытия лога недоступно", Toast.LENGTH_SHORT).show();
         }
     }
 

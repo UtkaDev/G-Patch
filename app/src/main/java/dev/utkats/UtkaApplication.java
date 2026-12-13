@@ -9,6 +9,10 @@ import io.github.libxposed.service.XposedServiceHelper;
 public final class UtkaApplication extends Application implements XposedServiceHelper.OnServiceListener {
     static final String PREFERENCE_GROUP = "google_features";
     private static XposedService service;
+    static final java.util.concurrent.ExecutorService BACKGROUND =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    static final java.util.List<String> REQUIRED_SCOPE = java.util.List.of(
+            "com.android.systemui", LaunchRequest.GOOGLE, GoogleDock.LAUNCHER, StockPhoneAudio.PHONE, "system");
 
     @Override
     public void onCreate() {
@@ -21,6 +25,27 @@ public final class UtkaApplication extends Application implements XposedServiceH
         synchronized (UtkaApplication.class) {
             service = bound;
             sync(this);
+        }
+        BACKGROUND.execute(() -> {
+            if (Diagnostics.previouslyAuthorized(this) && missingScope(this).isEmpty()) {
+                DiagnosticsService.ensureRunning(this);
+            }
+        });
+    }
+
+    static synchronized java.util.List<String> missingScope(Context context) {
+        var required = new java.util.ArrayList<>(REQUIRED_SCOPE);
+        try {
+            context.getPackageManager().getPackageInfo(StockPhoneAudio.PHONE, 0);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            required.remove(StockPhoneAudio.PHONE);
+        }
+        if (service == null) return required;
+        try {
+            var scope = service.getScope();
+            return required.stream().filter(name -> !scope.contains(name)).toList();
+        } catch (RuntimeException e) {
+            return required;
         }
     }
 
