@@ -138,7 +138,7 @@ public final class MainActivity extends AppCompatActivity {
         addSpaced(iconsCard, label("Эксперимент. Показывает маленькие значки уведомлений рядом с часами в системном цвете.", 14, false));
         var edgeCard = addCard(features);
         addToggle(edgeCard, "Google Edge-to-Edge Everywhere", PatchSettings.EDGE_TO_EDGE);
-        addSpaced(edgeCard, label("Эксперимент. Делает панели прозрачными в совместимых приложениях. Добавьте нужные приложения в область LSPosed и перезапустите их.", 14, false));
+        addSpaced(edgeCard, label("Эксперимент. Включает прозрачные панели для совместимых приложений по всей системе. Применяется при следующем запуске процесса.", 14, false));
         addLogs();
     }
 

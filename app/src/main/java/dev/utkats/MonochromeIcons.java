@@ -1,6 +1,8 @@
 package dev.utkats;
 
 import android.content.Context;
+import android.app.Notification;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -9,10 +11,13 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
+import android.util.SparseArray;
 import android.view.View;
+import android.widget.ImageView;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Collection;
 import java.util.WeakHashMap;
 
 final class MonochromeIcons {
@@ -31,12 +36,19 @@ final class MonochromeIcons {
     private final Field icon;
     private final Field preloadedIcon;
     private final Field colorable;
+    private final Method grayscale;
+    private final Method systemTint;
+    private final Method staticColor;
+    private final Method getStaticColor;
+    private final Field tintAreas;
+    private final Field iconTint;
     private final WeakHashMap<View, StatusBarNotification> icons = new WeakHashMap<>();
     private final WeakHashMap<View, Original> originals = new WeakHashMap<>();
+    private final SparseArray<Object> dispatchers = new SparseArray<>();
     private Context context;
     private boolean reported;
 
-    private record Original(Object stock, Object replacement, boolean colorable) { }
+    private record Original(Object stock, Object replacement, boolean colorable, int color, ColorStateList tint) { }
 
     static void install(XposedModule module, ClassLoader loader) {
         try {
@@ -65,6 +77,16 @@ final class MonochromeIcons {
         icon = field(descriptor, "icon");
         preloadedIcon = field(descriptor, "preloadedIcon");
         colorable = field(view, "mIsIconColorable");
+        var util = loader.loadClass("com.oplus.systemui.utils.OplusContrastColorUtil");
+        grayscale = loader.loadClass("com.oplus.systemui.statusbar.notification.util.OpNotificationUtils")
+                .getDeclaredMethod("isGrayscaleOplus", ImageView.class, util, Notification.class, Boolean.class);
+        Class<?> dispatcher = loader.loadClass(statusbar + "phone.DarkIconDispatcherImpl");
+        tintAreas = field(dispatcher, "mTintAreas");
+        iconTint = field(dispatcher, "mIconTint");
+        systemTint = loader.loadClass("com.android.systemui.plugins.DarkIconDispatcher")
+                .getMethod("getTint", Collection.class, View.class, int.class);
+        staticColor = view.getMethod("setStaticDrawableColor", int.class);
+        getStaticColor = view.getMethod("getStaticDrawableColor");
         experiment = new Experiment(module, PatchSettings.MONO_ICONS, this::refresh);
     }
 
@@ -73,19 +95,62 @@ final class MonochromeIcons {
         Class<?> entry = entryIcons.getDeclaringClass();
         Method create = manager.getDeclaredMethod("createIcons", entry);
         Method update = manager.getDeclaredMethod("updateIcons", entry, boolean.class);
-        var created = module.hook(create).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
-            Object result = chain.proceed();
-            track(chain.getArg(0));
-            return result;
-        });
+        Class<?> dispatcher = tintAreas.getDeclaringClass();
+        var createDispatcher = dispatcher.getDeclaredConstructor(int.class, Context.class,
+                loader.loadClass("com.android.systemui.statusbar.phone.LightBarTransitionsController$Factory"),
+                loader.loadClass("com.android.systemui.dump.DumpManager"),
+                loader.loadClass("com.android.systemui.statusbar.phone.OplusDarkIconDispatcherEx"));
+        var dispatch = dispatcher.getDeclaredMethod("applyIconTint$3");
+        Class<?> stockController = loader.loadClass(
+                "com.oplus.systemui.statusbar.phone.StatusBarIconControllerExImpl");
+        Class<?> iconView = getDescriptor.getDeclaringClass();
+        var wrap = stockController.getDeclaredMethod("updateStatusBarIconDrawable",
+                Drawable.class, iconView, StatusBarNotification.class);
+        Class<?> deferred = loader.loadClass(stockController.getName() + "$updateStatusBarIconDrawable$1$1");
+        var finishWrap = deferred.getDeclaredMethod("invokeSuspend", Object.class);
+        Field wrapTarget = field(deferred, "$statusBarIconView");
+        Object completed = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null);
+        var hooks = new java.util.ArrayList<XposedModule.HookHandle>();
         try {
-            module.hook(update).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            // ColorOS's launcher-icon wrapper can finish after our small icon has been installed.
+            hooks.add(module.hook(wrap).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (originals.containsKey(chain.getArg(1))) return false;
+                return chain.proceed();
+            }));
+            hooks.add(module.hook(finishWrap).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (originals.containsKey(wrapTarget.get(chain.getThisObject()))) return completed;
+                return chain.proceed();
+            }));
+            hooks.add(module.hook(grayscale).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (chain.getArg(0) instanceof View view && originals.containsKey(view)) return true;
+                return chain.proceed();
+            }));
+            hooks.add(module.hook(createDispatcher).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                dispatchers.put((int) chain.getArg(0), chain.getThisObject());
+                return result;
+            }));
+            hooks.add(module.hook(dispatch).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                try {
+                    for (View view : originals.keySet()) updateTint((ImageView) view);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    rollback(e);
+                }
+                return result;
+            }));
+            hooks.add(module.hook(create).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 track(chain.getArg(0));
                 return result;
-            });
+            }));
+            hooks.add(module.hook(update).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object result = chain.proceed();
+                track(chain.getArg(0));
+                return result;
+            }));
         } catch (RuntimeException | LinkageError e) {
-            created.unhook();
+            for (var hook : hooks) hook.unhook();
             throw e;
         }
         Log.i(TAG, "Monochrome status bar icon hooks installed");
@@ -127,17 +192,28 @@ final class MonochromeIcons {
         Icon small = notificationIcon(view.getContext(), notification);
         if (small == null) return;
         boolean wasColorable = previous == null ? colorable.getBoolean(view) : previous.colorable();
+        int oldColor = previous == null ? (int) getStaticColor.invoke(view) : previous.color();
+        ColorStateList oldTint = previous == null ? ((ImageView) view).getImageTintList() : previous.tint();
         Object replacement = copyDescriptor.invoke(current);
         icon.set(replacement, small);
         preloadedIcon.set(replacement, null);
-        originals.put(view, new Original(current, replacement, wasColorable));
+        originals.put(view, new Original(current, replacement, wasColorable, oldColor, oldTint));
         boolean success = Boolean.TRUE.equals(setDescriptor.invoke(view, replacement));
-        originals.put(view, new Original(current, getDescriptor.invoke(view), wasColorable));
+        originals.put(view, new Original(current, getDescriptor.invoke(view), wasColorable, oldColor, oldTint));
         if (!success || !Boolean.TRUE.equals(updateDrawable.invoke(view, true))) {
             restore(view);
             return;
         }
         setColorable.invoke(view, true);
+        updateTint((ImageView) view);
+        if (!view.isAttachedToWindow()) view.post(() -> {
+            if (!originals.containsKey(view)) return;
+            try {
+                updateTint((ImageView) view);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                rollback(e);
+            }
+        });
         if (!reported) {
             reported = true;
             Log.i(TAG, "Monochrome small notification icons active in the status bar");
@@ -200,6 +276,19 @@ final class MonochromeIcons {
             updateDrawable.invoke(view, true);
         }
         setColorable.invoke(view, original.colorable());
+        staticColor.invoke(view, original.color());
+        ((ImageView) view).setImageTintList(original.tint());
+    }
+
+    private void updateTint(ImageView view) throws ReflectiveOperationException {
+        var display = view.getDisplay();
+        if (display == null) return;
+        Object dispatcher = dispatchers.get(display.getDisplayId());
+        if (dispatcher == null) return;
+        int tint = (int) systemTint.invoke(null, tintAreas.get(dispatcher), view, iconTint.getInt(dispatcher));
+        setColorable.invoke(view, true);
+        staticColor.invoke(view, tint);
+        view.setImageTintList(ColorStateList.valueOf(tint));
     }
 
     private void restoreAll() {
