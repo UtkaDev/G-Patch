@@ -15,7 +15,6 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager.LayoutParams;
 import io.github.libxposed.api.XposedModule;
@@ -29,7 +28,6 @@ final class SystemEdgeToEdge {
     private static final String DISABLE_KEY = "utka_edge_to_edge_disabled";
     static final String TRANSPARENT_BARS_BOOT = "utka_transparent_bars_boot";
     private static final String NAVIGATION_MODE = "navigation_mode";
-    private static final int NATIVE_EDGE_TO_EDGE_SDK = 35;
     private static final int WINDOWING_MODE_FULLSCREEN = 1;
     private static final Set<String> CRITICAL_PACKAGES = Set.of("android", "com.android.systemui",
             "com.android.settings", "com.android.launcher", "com.android.permissioncontroller",
@@ -77,7 +75,6 @@ final class SystemEdgeToEdge {
         var privateFlags = field(LayoutParams.class, "privateFlags");
         var subtreeVisibility = field(LayoutParams.class, "subtreeSystemUiVisibility");
         int enforcedFlag = LayoutParams.class.getField("PRIVATE_FLAG_EDGE_TO_EDGE_ENFORCED").getInt(null);
-        int controlledFlag = LayoutParams.class.getField("PRIVATE_FLAG_FIT_INSETS_CONTROLLED").getInt(null);
         for (var method : new Method[]{windowingMode, getAttrs, isVisible, displayId}) {
             method.setAccessible(true);
         }
@@ -98,14 +95,15 @@ final class SystemEdgeToEdge {
                 if ((int) displayId.invoke(displayContent) != Display.DEFAULT_DISPLAY) return appearance;
                 Object target = chain.getArg(0);
                 boolean legacy = false;
-                if (target != null && (int) windowingMode.invoke(target) == WINDOWING_MODE_FULLSCREEN) {
+                if ((appearance & (statusBackground | navBackground)) != 0 && target != null
+                        && (int) windowingMode.invoke(target) == WINDOWING_MODE_FULLSCREEN) {
                     Object record = activityRecord.get(target);
                     if (record != null) {
                         var info = (android.content.pm.ActivityInfo) activityInfo.get(record);
                         var attrs = (LayoutParams) getAttrs.invoke(target);
                         legacy = info != null && eligible(info.applicationInfo) && isMainWindow(attrs)
                                 && !hasNativeEdgeToEdge(attrs, subtreeVisibility.getInt(attrs),
-                                        privateFlags.getInt(attrs), enforcedFlag, controlledFlag);
+                                        privateFlags.getInt(attrs), enforcedFlag);
                     }
                 }
                 updateForeground(legacy);
@@ -124,13 +122,10 @@ final class SystemEdgeToEdge {
         Log.i(TAG, "Selective system bar transparency hook installed");
     }
 
-    private static boolean hasNativeEdgeToEdge(LayoutParams attrs, int subtreeVisibility,
-            int flags, int enforced, int controlled) {
+    private static boolean hasNativeEdgeToEdge(LayoutParams attrs, int subtreeVisibility, int flags, int enforced) {
         int explicitLayout = View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
-        int bars = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
         return (flags & enforced) != 0
-                || ((attrs.systemUiVisibility | subtreeVisibility) & explicitLayout) != 0
-                || ((flags & controlled) != 0 && (attrs.getFitInsetsTypes() & bars) == 0);
+                || ((attrs.systemUiVisibility | subtreeVisibility) & explicitLayout) != 0;
     }
 
     private void updateForeground(boolean legacy) {
@@ -238,8 +233,7 @@ final class SystemEdgeToEdge {
     }
 
     private static boolean eligible(ApplicationInfo app) {
-        return app != null && app.targetSdkVersion < NATIVE_EDGE_TO_EDGE_SDK
-                && (app.flags & ApplicationInfo.FLAG_PERSISTENT) == 0
+        return app != null && (app.flags & ApplicationInfo.FLAG_PERSISTENT) == 0
                 && app.uid % 100_000 >= Process.FIRST_APPLICATION_UID
                 && app.packageName != null && !CRITICAL_PACKAGES.contains(app.packageName);
     }
