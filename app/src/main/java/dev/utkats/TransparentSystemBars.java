@@ -8,14 +8,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.Display;
 import android.view.View;
 import io.github.libxposed.api.XposedModule;
-import java.util.Set;
+import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 final class TransparentSystemBars {
     private static final String TAG = "UtkaTS";
-    private final Set<Drawable> backgrounds = java.util.Collections.newSetFromMap(new WeakHashMap<>());
+    private final WeakHashMap<Drawable, WeakReference<View>> backgrounds = new WeakHashMap<>();
     private boolean transparent;
     private Context context;
 
@@ -36,7 +37,12 @@ final class TransparentSystemBars {
         background.setAccessible(true);
         var draw = background.getType().getDeclaredMethod("draw", Canvas.class);
         var drawingHook = module.hook(draw).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
-            if (transparent && backgrounds.contains(chain.getThisObject())) return null;
+            if (transparent) {
+                var reference = backgrounds.get(chain.getThisObject());
+                View view = reference == null ? null : reference.get();
+                Display display = view == null ? null : view.getDisplay();
+                if (display != null && display.getDisplayId() == Display.DEFAULT_DISPLAY) return null;
+            }
             return chain.proceed();
         });
         try {
@@ -45,7 +51,7 @@ final class TransparentSystemBars {
                 Object bar = chain.getThisObject();
                 if (status.isInstance(bar) || navigation.isInstance(bar)) {
                     var view = (View) chain.getArg(0);
-                    if (background.get(bar) instanceof Drawable drawable) backgrounds.add(drawable);
+                    if (background.get(bar) instanceof Drawable drawable) backgrounds.put(drawable, new WeakReference<>(view));
                     if (context == null) observe(view.getContext().getApplicationContext());
                 }
                 return result;
@@ -74,7 +80,7 @@ final class TransparentSystemBars {
                 && Settings.Global.getInt(resolver, SystemEdgeToEdge.TRANSPARENT_BARS_BOOT, -1) == boot;
         if (transparent == enabled) return;
         transparent = enabled;
-        for (Drawable background : backgrounds) background.invalidateSelf();
+        for (Drawable background : backgrounds.keySet()) background.invalidateSelf();
         Log.i(TAG, enabled ? "SystemUI bar backgrounds transparent" : "SystemUI bar backgrounds restored");
     }
 }
