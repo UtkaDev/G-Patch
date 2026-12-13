@@ -9,6 +9,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.database.ContentObserver;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +17,7 @@ import android.os.Process;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager.LayoutParams;
 import io.github.libxposed.api.XposedModule;
@@ -45,6 +47,7 @@ final class SystemEdgeToEdge {
     private final Set<String> excluded = ConcurrentHashMap.newKeySet();
     private volatile long enabledGeneration;
     private volatile boolean gestureNavigation;
+    private final ThreadLocal<Boolean> fittingGestureWindow = new ThreadLocal<>();
     private long previousGeneration;
     private Handler main;
     private Context context;
@@ -72,6 +75,12 @@ final class SystemEdgeToEdge {
         var policy = loader.loadClass("com.android.server.wm.DisplayPolicy");
         var window = loader.loadClass("com.android.server.wm.WindowState");
         var bars = policy.getDeclaredMethod("updateSystemBarsLw", window, int.class);
+        var layoutWindow = policy.getDeclaredMethod("layoutWindowLw", window, window,
+                loader.loadClass("com.android.server.wm.DisplayFrames"));
+        var computeFrames = loader.loadClass("android.view.WindowLayout").getDeclaredMethod("computeFrames",
+                LayoutParams.class, loader.loadClass("android.view.InsetsState"), Rect.class, Rect.class,
+                int.class, int.class, int.class, int.class, float.class,
+                loader.loadClass("android.window.ClientWindowFrames"));
         var owningPackage = window.getDeclaredMethod("getOwningPackage");
         var owningUid = window.getDeclaredMethod("getOwningUid");
         var windowingMode = loader.loadClass("com.android.server.wm.ConfigurationContainer")
@@ -110,6 +119,37 @@ final class SystemEdgeToEdge {
                 if (count == changes.length) return result;
                 monitor(app.packageName, generation);
                 return java.util.Arrays.copyOf(filtered, count);
+            }));
+            hooks.add(module.hook(layoutWindow).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object target = chain.getArg(0);
+                if (enabledGeneration == 0 || !gestureNavigation || target == null
+                        || (int) windowingMode.invoke(target) != WINDOWING_MODE_FULLSCREEN
+                        || !isMainWindow((LayoutParams) getAttrs.invoke(target))
+                        || !eligible((String) owningPackage.invoke(target), (int) owningUid.invoke(target))) {
+                    return chain.proceed();
+                }
+                fittingGestureWindow.set(true);
+                try {
+                    return chain.proceed();
+                } finally {
+                    fittingGestureWindow.remove();
+                }
+            }));
+            hooks.add(module.hook(computeFrames).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                int navigation = WindowInsets.Type.navigationBars();
+                if (!Boolean.TRUE.equals(fittingGestureWindow.get())
+                        || ((int) chain.getArg(7) & navigation) == 0) return chain.proceed();
+                var attrs = (LayoutParams) chain.getArg(0);
+                if (!isMainWindow(attrs)) return chain.proceed();
+                // Fit inside the actual navigation source for this display and rotation.
+                // Keep the client attributes intact so the normal layout returns on rollback.
+                var fitted = new LayoutParams();
+                fitted.copyFrom(attrs);
+                fitted.setFitInsetsTypes(attrs.getFitInsetsTypes() | navigation);
+                fitted.setFitInsetsSides(attrs.getFitInsetsSides() | WindowInsets.Side.BOTTOM);
+                Object[] args = chain.getArgs().toArray();
+                args[0] = fitted;
+                return chain.proceed(args);
             }));
             hooks.add(module.hook(bars).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 int appearance = (int) chain.proceed();
@@ -200,8 +240,8 @@ final class SystemEdgeToEdge {
         JSONArray background = stockBackground.isEmpty() ? new JSONArray() : new JSONArray(stockBackground);
         for (Object activity : activities) {
             String name = (String) activityName.invoke(activity);
-            // Bit 1 makes the background transparent. Keep the real navigation inset.
-            edge.put(new JSONObject().put("activity_name", name).put("base_only", true).put("policy_flag", 1));
+            // ColorOS makes the bar transparent and leaves bottom fitting to WindowManager.
+            edge.put(new JSONObject().put("activity_name", name).put("base_only", true).put("policy_flag", 3));
             // The bar stays visible while ColorOS's color-sampling background is disabled.
             background.put(new JSONObject().put("activity_name", name).put("base_only", true));
         }
