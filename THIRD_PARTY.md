@@ -10,3 +10,5 @@
 - Utka Sans UI основан на Google Sans 14.000. Вариативные файлы прямого и курсивного начертаний содержат наборы символов для стандартного текста интерфейса и метрики высоты строки ColorOS. Скрипт генерации в `tools/build_compact_google_sans.py`. Лицензия SIL Open Font License 1.1. [Исходные шрифты и лицензия](https://github.com/google/fonts/tree/1179807583d55291a13604e30b6affd988d08bb4/ofl/googlesans)
 
 Circle to Search предоставляет установленное на телефоне приложение Google.
+
+GitHub mark from [Primer Octicons](https://github.com/primer/octicons), converted to an Android vector. See [MIT notice](LICENSES/Octicons-MIT.txt). The mark identifies GitHub.

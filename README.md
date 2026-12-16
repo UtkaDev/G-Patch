@@ -1,112 +1,41 @@
-# Utka G-Patch
+# G-Patch
 
-For ColorOS 16+
+[Русский](README_RU.md) · [Compatibility](COMPATIBILITY.md) · [Audit](AUDIT.md)
 
-Utka G-Patch — модуль LSPosed для Circle to Search, штатного Scroll to Translate и виджета Google в доке ColorOS. Поиск запускается удержанием нижней полоски. Перевод при прокрутке проверен в Google 17.80.14 и 17.83.20 и запрашивает системное подтверждение захвата всего экрана. Тумблер виджета скрывает ярлыки дока до выключения и сохраняет их позиции.
+An experimental LSPosed module for ColorOS. It integrates Google search gestures, launcher and dock customizations, monochrome icons, scrolling translation, font changes, Google Phone integration and optional Pixel system sounds. The corresponding Google apps and their services must already support the requested capabilities.
 
-Проверено на ColorOS (ColorOS, прошивка `ColorOS`, realme UI 7 / ColorOS 16, Android 16. Нужны приложение Google и LSPosed с поддержкой API 101. Проверенная связка для загрузки модуля — LSPosed 2.2.2, NeoZygisk 2.4 и KernelSU-Next.
+## Install and update
 
-## Установка
+1. Use a recoverable test device with Android 15 or later, KernelSU Next and LSPosed supporting libxposed API 101. Back up your settings and confirm root ADB recovery access before enabling system hooks.
+2. Install a signed APK with `adb install -r G-Patch.apk`. Extract any distribution archive first. It contains an app, not a flashable module. Use the same signer for updates. Back up selections before changing packs. CI debug signatures can change between runs.
+3. Enable G-Patch in LSPosed. Review the [recommended scope](app/src/main/resources/META-INF/xposed/scope.list) and select installed hosts. Grant the app root, open it and reboot. Enable one feature at a time. Check the original behavior again after disabling it.
 
-Экран Utka G-Patch открывает настройки после проверки root и области действия LSPosed. Отметьте SystemUI, Google, системный лаунчер, системный фреймворк и Google Phone, если он установлен. Разрешения можно перепроверить кнопкой на экране настройки.
+## Recovery and removal
 
-1. Установите APK Utka G-Patch и включите модуль в LSPosed для «Интерфейс системы» (`com.android.systemui`), Google (`com.google.android.googlequicksearchbox`) и системного лаунчера (`com.android.launcher`).
-2. Если KernelSU размонтирует модули для SystemUI, откройте профиль SystemUI, выберите «Свой» и выключите «Размонтировать модули» для этого профиля.
-3. Включите жестовую навигацию, отобразите нижнюю полоску и выберите Google в качестве цифрового помощника. Перезагрузите телефон.
-4. Удерживайте нижнюю полоску на разблокированном экране. Если прошивка сбросила службу выбранного помощника Google при загрузке, модуль восстанавливает её в фоне после разблокировки.
+From a trusted ADB shell with root access run `su -c 'sh /data/adb/utka-guard/guard.sh safe'`, disable G-Patch in LSPosed and reboot. If Android cannot start, use the root manager's recovery mode to disable LSPosed. After fixing the cause, use the app recovery controls or replace `safe` with `clear` and reboot. Reapply restored fonts or sounds manually if needed.
 
-UtkaTS убирает белую рамку захвата экрана для поиска, запущенного удержанием полоски.
-При следующем удержании модуль сбрасывает прежнюю сессию Google, чтобы поиск открывался снова, даже если окно предыдущей сессии уже исчезло.
-UtkaTS проверяет готовность службы Google перед запуском и отправляет один запрос на удержание. На экранах, где Android запрещает захват, Google может показать сообщение о недоступности поиска.
+Before uninstalling, select stock tones in Settings and Clock, turn off each feature, disable the module, reboot and verify restoration. Then run `adb uninstall dev.utkats`. Check [limitations](AUDIT.md) before relying on automatic cleanup.
 
-Карточка Circle to Search скрыта в списке недавних. Пока открыт поиск, свайп вверх от нижнего края закрывает его. Следующий свайп выполняет обычный жест навигации.
+## Build
 
-Нижняя полоска остаётся на дисплее, а на время снимка для Circle to Search её слой исключается из захвата.
+Use JDK 21, Android SDK platform 36, Build Tools 35.0.0, Python 3.11+ and a POSIX shell. Set ANDROID_HOME and JAVA_HOME. On Windows use gradlew.bat.
 
-Google использует штатные переходы и обрабатывает боковой жест «Назад». Свайп от полоски передаёт закрытие штатному обработчику «Назад» Google. SystemUI удерживает соединение со службой Google при погашенном экране и восстанавливает его после разрыва.
-
-## Док Google
-
-После изменения настроек дока процесс системного лаунчера полностью перезапускается. База значков сохраняется.
-
-Включите «Поиск Google в доке», чтобы заменить штатный ряд виджетом Google. Ярлыки остаются в базе лаунчера и возвращаются на свои места при выключении.
-
-Пока штатный виджет получает содержимое, в доке доступна строка, открывающая поиск в приложении Google. После загрузки её заменяет виджет с его штатными кнопками.
-
-- **Google Swipe Dock-to-Dock** открывает ярлыки свайпом вверх по виджету. Штатный ряд также раскрывается при перетаскивании в док и при возврате из приложения дока. Через 4 секунды без действий возвращается поиск.
-- **Google Dock & Stock Apps Dock** размещает поиск над штатными ярлыками и скрывает индикатор страниц.
-
-Включение одного режима автоматически выключает другой. Когда оба режима выключены, видна только строка поиска. Лаунчер не показывает в доке свободные ячейки и не принимает в него ярлыки.
-
-## Экспериментальные функции
-
-- **Google Monochrome Status Bar Icons** восстанавливает настройку при запуске SystemUI, берёт исходный значок уведомления и выравнивает размер видимой части. Для системных уведомлений и значков без пригодной прозрачной маски используется штатное оформление ColorOS.
-- **Google Edge-to-Edge Everywhere** может сделать непрозрачный фон системных панелей прозрачным в полноэкранном приложении на основном экране. Настройки окон, размеры и отступы задаёт Android. Окна со штатным edge-to-edge или уже прозрачными системными панелями используют своё оформление. Для работы нужны Android System Framework и SystemUI в LSPosed.
-
-Оба эксперимента выключены по умолчанию. Если `system_server` повторно запускается в течение той же загрузки, патч edge-to-edge откатывается автоматически.
-
-Для аварийного отключения выполните `adb shell settings put global utka_edge_to_edge_disabled 1`. Чтобы снова разрешить действие переключателя Utka G-Patch, выполните `adb shell settings delete global utka_edge_to_edge_disabled`.
-
-## System Google Sans Font
-
-Строка состояния, шторка уведомлений и быстрые настройки используют компактный Google Sans. При подмене шрифта SystemUI сохраняются веса от 400 до 700 и курсив.
-
-Переключатель применяет официальный Google Sans к стандартному шрифту Android в текстовых элементах приложений, выбранных в LSPosed, включая рабочий стол и SystemUI. Собственные шрифты приложений сохраняются. Для отсутствующих символов Android использует стандартные резервные шрифты. Патч работает внутри процессов приложений.
-
-На ColorOS с прошивкой `ColorOS` переключатель также использует штатный профиль шрифта ColorOS. Для этого предоставьте Utka G-Patch root в KernelSU. Смена работает офлайн и располагает файл только в `/data/format_unclear/font`. Если в профиле уже есть другой пользовательский шрифт, он сохраняется. Отключите переключатель перед удалением APK, чтобы вернуть штатный профиль.
-
-Для добавления приложения отметьте его в области Utka G-Patch в LSPosed и перезапустите приложение. При включении или выключении шрифта процесс рабочего стола перезапускается автоматически. Для уже открытых экранов других приложений нужен перезапуск процесса. Переключатель по умолчанию выключен.
-
-## Phone Audio Emoji-Patch
-
-Добавьте `com.google.android.dialer` в область действия Utka G-Patch в LSPosed. Откройте Utka G-Patch после обновления, чтобы перенести настройки Audio Emoji и Scroll to Translate в LSPosed. Включите Phone Audio Emoji-Patch и перезапустите «Телефон Google». В совместимых сборках модуль включает встроенную панель с оригинальными звуками Google. При выключенном переключателе доступность функции определяет «Телефон Google».
-
-Для хука маршрута Telephony Tx включите область Android System Framework (`system`) и перезагрузите телефон. Хук ограничен разрешением `MODIFY_PHONE_STATE` в аудиоподсистеме для UID Google Phone.
-
-Для работы нужна сборка с `SonicEnabledFn`. Реализация отсутствует в проверенных сборках `241.0.991235506-downloadable` и `248.0.1022333004-downloadable`. На ColorOS проверена подписанная Google сборка `248.0.1022333004-publicbeta`. Пользователь подтвердил слышимость эмодзи собеседником в обычном звонке. Google Phone зарегистрировал успешную передачу звука.
-
-На этой ColorOS файл `/product/framework/com.google.android.dialer.support.jar` уже был в прошивке. Подготовка в KernelSU регистрирует его и признак совместимости Google Phone через системное наложение `/product/etc/sysconfig/google.xml`. Скрипт `tools/prepare_coloros_phone_support.py` генерирует наложение и загрузочный скрипт из исходного XML устройства. Скрипт пропускает монтирование после изменения исходного XML, например при обновлении прошивки.
-
-На подготовленном телефоне достаточно переключателя Utka G-Patch. Для отката подготовки сначала верните версию Google Phone без зависимости от этой библиотеки. Затем отключите `/data/adb/post-fs-data.d/utka-phone-support.sh` и перезагрузите устройство.
-
-## Журнал Pre-Release
-
-В Pre-Release фоновая служба автоматически пишет диагностические сообщения Utka G-Patch после выдачи доступа при первом запуске. Если ColorOS отложит автозапуск после перезагрузки, запись возобновится при открытии Utka G-Patch. Папка **Open Logs** показывает текущий файл и до трёх предыдущих. **Send Logs** открывает чат разработчика или прикладывает свежий файл для отправки в Telegram. Отправку подтверждает пользователь.
-
-## Сборка
-
-Установите JDK 17, Android SDK Platform 36 и Android SDK Build-Tools 35.0.0. Укажите SDK через `ANDROID_HOME` или создайте `local.properties` со строкой `sdk.dir=/путь/к/Android/Sdk`.
-
-Windows (PowerShell)
-
-```powershell
-.\gradlew.bat :app:assembleDebug
+```sh
+python tools/audit.py
+python -m unittest discover -s tests -v
+./gradlew :app:lintDebug :app:assembleDebug :app:assembleRelease
 ```
 
-Linux или macOS
+Find APKs in `app/build/outputs/apk`. Release builds require external signing for installation. Set GPATCH_KEYSTORE to an absolute path outside Git and supply GPATCH_STORE_PASSWORD, GPATCH_KEY_ALIAS and GPATCH_KEY_PASSWORD through the environment. Keep the signing identity stable.
 
-```bash
-./gradlew :app:assembleDebug
+### Private build
+
+The public source omits proprietary audio and tester contact details. With a licensed local audio tree containing ui, alarms, notifications and ringtones, run
+
+```sh
+python -m pip install mutagen
+python tools/import_sounds.py /path/to/system/media/audio
+./gradlew -PlocalPack=true :app:assembleDebug
 ```
 
-Сборка создаёт `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions собирает этот же APK и прикладывает его к запуску workflow. Когда APK подписан другим ключом, Android требует удалить установленную копию перед установкой.
-
-## Устройство проекта
-
-- `MainActivity.java` — экран UtkaTS.
-- `UtkaModule.java` — хуки удержания полоски и рамки захвата в SystemUI.
-- `LaunchRequest.java` — запуск сессии Google через службу голосового взаимодействия Android.
-- `SearchNavigation.java` и `SearchRecents.java` — закрытие поиска жестом и скрытие его карточки в списке недавних.
-- `NavigationCapture.java` — временное исключение нижней полоски из захвата экрана.
-- `ScrollTranslate.java` — поиск штатной реализации перевода Google через DexKit.
-- `app/src/main/resources/META-INF/xposed/` — точка входа и область действия LSPosed.
-
-Удержание обрабатывается штатным детектором жестов ColorOS. Его внутренние классы и методы могут отличаться на других прошивках. Для проверки изменений соберите APK, включите его в LSPosed и проверьте после перезагрузки удержание полоски, выделение текста в поиске и обычный свайп домой.
-
-## Откат
-
-Выключите UtkaTS в LSPosed и перезагрузите телефон. При работающем ADB можно удалить APK командой `adb uninstall dev.utkats` и перезагрузить устройство. Если ради UtkaTS меняли профиль SystemUI в KernelSU, верните прежний профиль.
-
-## Лицензия
-
-Код UtkaTS распространяется по лицензии [MIT](LICENSE). Лицензии зависимостей и ссылки на справочные проекты перечислены в [THIRD_PARTY.md](THIRD_PARTY.md).
+Keep private builds local. Optional private/assets/community.properties keys are inName, inId, cnName and cnId. Set source_url in community.xml once a public URL exists. See [third-party notices](THIRD_PARTY.md) and [MIT terms](LICENSE).
