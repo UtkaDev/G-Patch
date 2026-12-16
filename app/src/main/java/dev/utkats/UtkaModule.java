@@ -67,7 +67,7 @@ public final class UtkaModule extends XposedModule {
         }
         if (GoogleDock.host(packageName) && packageName.equals(processName)) {
             try {
-                if(!Safety.blocked(PatchSettings.GOOGLE_DOCK)) GoogleDock.install(this, param.getClassLoader());
+                if(!Safety.blocked(PatchSettings.GOOGLE_DOCK)) GoogleDock.install(this, param.getClassLoader(), param.getApplicationInfo().sourceDir);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 Log.w(TAG, "Google dock unavailable for this launcher", e);
             }

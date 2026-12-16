@@ -24,7 +24,7 @@ final class PixelPicker {
     }
     private static void summaries(UtkaModule module,ClassLoader l,Class<?> item)throws Exception {
         Class<?> utils=Platform.resolve(l,"com.oplus.settings.utils.RingtoneUtils");
-        module.hook(utils.getDeclaredMethod("isClassicRingtone",Context.class,item,int.class,int.class)).intercept(c->{
+        module.hook(Members.find(utils,"isClassicRingtone",Context.class,item,int.class,int.class)).intercept(c->{
             if(pixelTitle((Context)c.getArg(0),c.getArg(1))!=null)return true;
             return c.proceed();
         });
@@ -53,7 +53,7 @@ final class PixelPicker {
             Class<?> pref=l.loadClass("androidx.preference.Preference");
             Class<?> category=Platform.resolve(l,"com.oplus.settings.widget.preference.SettingsPreferenceEnableCategory");
             Class<?> item=Platform.resolve(l,"com.oplus.settings.ringtone.RingtoneItem");
-            Method refresh=controller.getDeclaredMethod("refreshRingtones",screen,category,List.class);
+            Method refresh=Members.find(controller,"refreshRingtones",screen,category,List.class);
             refresh.setAccessible(true);
             module.hook(refresh).intercept(c->{
                 Object result=c.proceed();

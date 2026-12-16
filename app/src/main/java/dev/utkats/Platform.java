@@ -28,9 +28,16 @@ final class Platform {
             return extras.getReturnType().getField("mFlipFont").getType()==int.class;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) { return false; }
     }
+    // Keep only class names, so obsolete host class loaders remain collectible.
+    private static final java.util.Map<ClassLoader, java.util.Map<String,String>> MOVED =
+            new java.util.WeakHashMap<>();
     static Class<?> resolve(ClassLoader loader,String... names)throws ClassNotFoundException{
         for(String name:names)try{return Class.forName(name,false,loader);}
         catch(ClassNotFoundException | LinkageError ignored){}
+        String key=String.join("|",names);
+        String cached;
+        synchronized (MOVED) { cached=MOVED.getOrDefault(loader,java.util.Map.of()).get(key); }
+        if (cached!=null) return Class.forName(cached,false,loader);
         // Regional ROMs can relocate classes while keeping their simple name and contract.
         // On a miss only, enumerate this host's DEX files and reject ambiguous matches.
         try {
@@ -48,16 +55,17 @@ final class Platform {
                             n.startsWith("com.android.") || n.startsWith("com.oneplus.")))found.add(n);
                 }
             }
-            if(found.size()==1)return Class.forName(found.iterator().next(),false,loader);
+            if(found.size()==1) {
+                String name=found.iterator().next();
+                Class<?> resolved=Class.forName(name,false,loader);
+                synchronized (MOVED) { MOVED.computeIfAbsent(loader,l->new java.util.HashMap<>()).put(key,name); }
+                return resolved;
+            }
         }catch(ReflectiveOperationException | LinkageError | RuntimeException ignored){}
         throw new ClassNotFoundException(String.join(", ",names));
     }
     static Method method(Class<?> type,String name,Class<?>... args)throws NoSuchMethodException{
-        for(Class<?> c=type;c!=null && !c.getName().startsWith("android.");c=c.getSuperclass()){
-            try{var m=c.getDeclaredMethod(name,args);m.setAccessible(true);return m;}
-            catch(NoSuchMethodException ignored){}
-        }
-        throw new NoSuchMethodException(type.getName()+"."+name);
+        return Members.find(type,name,args);
     }
     static Field field(Class<?> type,String name)throws NoSuchFieldException{
         for(Class<?> c=type;c!=null;c=c.getSuperclass()){

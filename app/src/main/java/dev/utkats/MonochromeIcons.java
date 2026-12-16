@@ -84,7 +84,7 @@ final class MonochromeIcons {
         getDescriptor = view.getMethod("getStatusBarIcon");
         Class<?> descriptor = getDescriptor.getReturnType();
         setDescriptor = view.getMethod("set", descriptor);
-        updateDrawable = view.getDeclaredMethod("updateDrawable", boolean.class);
+        updateDrawable = Members.find(view,"updateDrawable",boolean.class);
         updateDrawable.setAccessible(true);
         setColorable = view.getMethod("setIsIconColorable", boolean.class);
         copyDescriptor = descriptor.getMethod("clone");
@@ -93,8 +93,8 @@ final class MonochromeIcons {
         icon = field(descriptor, "icon");
         preloadedIcon = field(descriptor, "preloadedIcon");
         colorable = field(view, "mIsIconColorable");
-        var util = loader.loadClass("com.oplus.systemui.utils.OplusContrastColorUtil");
-        grayscale = loader.loadClass("com.oplus.systemui.statusbar.notification.util.OpNotificationUtils")
+        var util = Platform.resolve(loader,"com.oplus.systemui.utils.OplusContrastColorUtil");
+        grayscale = Platform.resolve(loader,"com.oplus.systemui.statusbar.notification.util.OpNotificationUtils")
                 .getDeclaredMethod("isGrayscaleOplus", ImageView.class, util, Notification.class, Boolean.class);
         Class<?> dispatcher = Platform.resolve(loader,statusbar + "phone.DarkIconDispatcherImpl");
         tintAreas = field(dispatcher, "mTintAreas");
@@ -107,10 +107,10 @@ final class MonochromeIcons {
     }
 
     private void hook(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
-        Class<?> manager = loader.loadClass("com.android.systemui.statusbar.notification.icon.IconManager");
+        Class<?> manager = Platform.resolve(loader,"com.android.systemui.statusbar.notification.icon.IconManager");
         Class<?> entry = entryIcons.getDeclaringClass();
-        Method create = manager.getDeclaredMethod("createIcons", entry);
-        Method update = manager.getDeclaredMethod("updateIcons", entry, boolean.class);
+        Method create = Members.find(manager,"createIcons", entry);
+        Method update = Members.find(manager,"updateIcons", entry, boolean.class);
         Class<?> dispatcher = tintAreas.getDeclaringClass();
         var createDispatcher = dispatcher.getDeclaredConstructor(int.class, Context.class,
                 loader.loadClass("com.android.systemui.statusbar.phone.LightBarTransitionsController$Factory"),
@@ -135,17 +135,12 @@ final class MonochromeIcons {
                 }
             }
         }
-        Class<?> stockController = loader.loadClass(
+        Class<?> stockController = Platform.resolve(loader,
                 "com.oplus.systemui.statusbar.phone.StatusBarIconControllerExImpl");
         Class<?> iconView = getDescriptor.getDeclaringClass();
-        Method wrap;
-        try {
-            wrap = stockController.getDeclaredMethod("updateStatusBarIconDrawable",
-                    boolean.class, Drawable.class, iconView, StatusBarNotification.class);
-        } catch (NoSuchMethodException legacy) {
-            wrap = stockController.getDeclaredMethod("updateStatusBarIconDrawable",
-                    Drawable.class, iconView, StatusBarNotification.class);
-        }
+        Method wrap = Members.variant(stockController, "updateStatusBarIconDrawable",
+                new Class<?>[]{boolean.class, Drawable.class, iconView, StatusBarNotification.class},
+                new Class<?>[]{Drawable.class, iconView, StatusBarNotification.class});
         boolean roundJob = wrap.getParameterCount() == 4;
         int viewIndex = roundJob ? 2 : 1;
         var hooks = new java.util.ArrayList<XposedModule.HookHandle>();
@@ -170,7 +165,7 @@ final class MonochromeIcons {
                 Log.i(TAG, "ExteraTest: no deferred ColorOS wrapper, tracking icon updates");
             }
             if (roundJob) {
-                Method classify = stockController.getDeclaredMethod("updateStatusBarIconGrayScale",
+                Method classify = Members.find(stockController,"updateStatusBarIconGrayScale",
                         Drawable.class, iconView, StatusBarNotification.class);
                 hooks.add(module.hook(classify).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     if (!(chain.getArg(1) instanceof View target) || !originals.containsKey(target))

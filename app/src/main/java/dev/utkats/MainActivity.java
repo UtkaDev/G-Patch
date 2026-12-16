@@ -467,6 +467,9 @@ public final class MainActivity extends AppCompatActivity {
                 Toast.makeText(this, "Не удалось сохранить настройку", Toast.LENGTH_SHORT).show();
                 return;
             }
+            if (PatchSettings.GOOGLE_DOCK.equals(key) || otherDockMode != null) {
+                LauncherRestart.request(getApplicationContext());
+            }
             if (checked && otherDockMode != null) {
                 MaterialSwitch other = dockModeSwitches.get(otherDockMode);
                 if (other != null) other.setChecked(false);

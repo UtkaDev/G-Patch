@@ -38,7 +38,7 @@ final class Safety {
         }
         return "all".equals(snapshot)||snapshot.contains(code(key));
     }
-    private static boolean root(String cmd) {
+    static boolean root(String cmd) {
         Process p=null;
         try {
             p=new ProcessBuilder("su","-c","nsenter -t 1 -m -- sh -c "+quote(cmd))

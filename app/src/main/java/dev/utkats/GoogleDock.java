@@ -115,16 +115,12 @@ final class GoogleDock {
     }
 
     private static Method closeTarget(Class<?> launcher) throws NoSuchMethodException {
-        try {
-            return Platform.method(launcher, "getFirstMatchForAppClose",
-                    int.class, String.class, android.os.UserHandle.class, boolean.class);
-        } catch (NoSuchMethodException changed) {
-            return Platform.method(launcher, "getFirstMatchForAppClose",
-                    int.class, android.os.UserHandle.class, String.class);
-        }
+        return Members.variant(launcher, "getFirstMatchForAppClose",
+                new Class<?>[]{int.class, String.class, android.os.UserHandle.class, boolean.class},
+                new Class<?>[]{int.class, android.os.UserHandle.class, String.class});
     }
 
-    static void install(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
+    static void install(XposedModule module, ClassLoader loader, String apk) throws ReflectiveOperationException {
         var hotseat = Platform.hotseat(loader);
         var icons = hotseat.getMethod("getShortcutsAndWidgets");
         var removeChild = directRemoval(hotseat);
@@ -151,7 +147,7 @@ final class GoogleDock {
         }
         int packageIndex = close.getParameterTypes()[1] == String.class ? 1 : 2;
         var dock = new GoogleDock(module, launcher, loader);
-        dock.hookBackTargetLookups(loader, getHotseat, item, component);
+        dock.hookBackTargetLookups(loader, getHotseat, item, component, apk);
         var grid = DesktopGrid.create(launcher, getWorkspace, cellLayout);
         module.hook(Platform.method(hotseat,"onLayout", boolean.class, int.class, int.class, int.class, int.class))
                 .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
@@ -320,10 +316,16 @@ final class GoogleDock {
         Log.i("UtkaTS", "Google dock hook active");
     }
 
-    private void hookBackTargetLookups(ClassLoader loader, Method getHotseat, Class<?> item, Method component) {
+    private void hookBackTargetLookups(ClassLoader loader, Method getHotseat, Class<?> item, Method component, String apk) {
         // ColorOS looks up the icon both before Back starts and when committing the animation.
         try {
-            var controller = loader.loadClass("com.android.quickstep.LauncherBackAnimationController");
+            Class<?> controller;
+            try {
+                controller = loader.loadClass("com.android.quickstep.LauncherBackAnimationController");
+            } catch (ClassNotFoundException obfuscated) {
+                hookBackProfile(loader, apk, getHotseat, item, component);
+                return;
+            }
             var launcherRef = controller.getDeclaredField("mLauncherRef");
             launcherRef.setAccessible(true);
             var backEvent = Class.forName("android.window.BackMotionEvent");
@@ -370,6 +372,54 @@ final class GoogleDock {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             Log.w("UtkaTS", "Explicit side Back target detection unavailable", e);
         }
+    }
+
+    private void hookBackProfile(ClassLoader loader, String apk, Method hotseat, Class<?> item, Method component)
+            throws ReflectiveOperationException {
+        var prefs=module.getRemotePreferences(UtkaApplication.PREFERENCE_GROUP);
+        String[] parts=prefs.getString(DexProfiles.BACK,"").split("[|]");
+        if (parts.length!=4 || !parts[0].equals(DexProfiles.stamp(apk))) return;
+        Class<?> owner=Class.forName(parts[1],false,loader);
+        Class<?> event=Class.forName("android.window.BackMotionEvent");
+        Method preview=null, commit=null;
+        for (Method method:owner.getDeclaredMethods()) {
+            if (method.getReturnType()!=void.class || method.getParameterCount()!=2
+                    || java.lang.reflect.Modifier.isStatic(method.getModifiers())) continue;
+            var args=method.getParameterTypes();
+            if (method.getName().equals(parts[2]) && args[1]==event
+                    && hotseat.getDeclaringClass().isAssignableFrom(args[0])) {
+                if (preview!=null) return;
+                preview=method;
+            }
+            if (method.getName().equals(parts[3]) && args[0].getName().endsWith(".IBlockAnimClient")) {
+                if (commit!=null) return;
+                commit=method;
+            }
+        }
+        if (preview==null || commit==null) return;
+        var target=event.getMethod("getDepartingAnimationTarget");
+        var taskInfo=target.getReturnType().getField("taskInfo");
+        var first=module.hook(preview).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Object launcher=chain.getArg(0);
+            if (launcher!=null && swipe && !stacked) {
+                Object departing=target.invoke(chain.getArg(1));
+                if (departing!=null && taskInfo.get(departing) instanceof android.app.ActivityManager.RunningTaskInfo task) {
+                    SearchBar bar=bars.get(hotseat.invoke(launcher));
+                    ComponentName name=task.baseActivity!=null ? task.baseActivity : task.topActivity;
+                    if (bar!=null && name!=null && matchesPackage(bar,item,component,name.getPackageName()))
+                        prepareHomeReturn(bar,launcher);
+                }
+            }
+            return inBackPhase(chain,BackPhase.PREVIEW);
+        });
+        try {
+            module.hook(commit).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> inBackPhase(chain,BackPhase.COMMIT));
+        } catch (RuntimeException | LinkageError e) {
+            first.unhook();
+            throw e;
+        }
+        Log.i("UtkaTS","Launcher back hooks verified from DEX profile");
     }
 
     private Object inBackPhase(XposedModule.Chain chain, BackPhase phase) throws Throwable {
@@ -444,7 +494,10 @@ final class GoogleDock {
         var updated = new DockOptions(enabledSetting, swipeSetting, stackedSetting,
                 Boolean.TRUE.equals(setting(PatchSettings.GOOGLE_SANS)));
         if (!updated.equals(options)) {
-            boolean reload = options != null;
+            // G-Patch owns dock restarts, including when no hotseat is attached.
+            boolean reload = options != null && options.googleSans() != updated.googleSans()
+                    && options.enabled() == updated.enabled() && options.swipe() == updated.swipe()
+                    && options.stacked() == updated.stacked();
             options = updated;
             if (enabled && !updated.enabled()) releaseWidget();
             enabled = updated.enabled();
@@ -684,6 +737,7 @@ final class GoogleDock {
         private final Method deviceProfile;
         private final Method iconProfile;
         private final Method iconSize;
+        private final Method gridChildren;
         private final int[] workspaceLocation = new int[2];
         private final int[] hotseatLocation = new int[2];
 
@@ -702,11 +756,35 @@ final class GoogleDock {
             this.cellLayout = cellLayout;
             countX = cellLayout.getMethod("getCountX");
             cellWidth = cellLayout.getMethod("getCellWidth");
-            cellToRect = cellLayout.getMethod("cellToRect", int.class, int.class,
-                    int.class, int.class, Rect.class);
+            cellToRect = Members.variant(cellLayout, "cellToRect",
+                    new Class<?>[]{int.class,int.class,int.class,int.class,Rect.class},
+                    new Class<?>[]{Rect.class,int.class,int.class,int.class,int.class});
             deviceProfile = launcher.getMethod("getDeviceProfile");
-            iconProfile = deviceProfile.getReturnType().getMethod("icon");
-            iconSize = iconProfile.getReturnType().getMethod("getIconSizePx");
+            Method profile=null, size, children=null;
+            try {
+                Method getter = deviceProfile.getReturnType().getMethod("icon");
+                size = getter.getReturnType().getMethod("getIconSizePx");
+                profile = getter;
+            } catch (NoSuchMethodException moved) {
+                // In 17.5 the profile is obfuscated. Ask an actual desktop icon for its size.
+                children = cellLayout.getMethod("getShortcutsAndWidgets");
+                size = Platform.resolve(launcher.getClassLoader(),"com.android.launcher3.BubbleTextView")
+                        .getMethod("getIconSize");
+            }
+            iconProfile=profile;
+            iconSize=size;
+            gridChildren=children;
+        }
+
+        private int size(View page, Context launcher) throws ReflectiveOperationException {
+            if (iconProfile!=null) return (int)iconSize.invoke(iconProfile.invoke(deviceProfile.invoke(launcher)));
+            if (gridChildren.invoke(page) instanceof ViewGroup grid) {
+                for (int i=0;i<grid.getChildCount();i++) {
+                    View v=grid.getChildAt(i);
+                    if (iconSize.getDeclaringClass().isInstance(v)) return (int)iconSize.invoke(v);
+                }
+            }
+            return 0;
         }
 
         Rect bounds(View hotseat) {
@@ -724,8 +802,9 @@ final class GoogleDock {
                     int columns = (int) countX.invoke(page);
                     if (columns <= 0) continue;
                     var bounds = new Rect();
-                    cellToRect.invoke(page, 0, 0, columns, 1, bounds);
-                    int size = (int) iconSize.invoke(iconProfile.invoke(deviceProfile.invoke(launcher)));
+                    if (cellToRect.getParameterTypes()[0]==Rect.class) cellToRect.invoke(page,bounds,0,0,columns,1);
+                    else cellToRect.invoke(page,0,0,columns,1,bounds);
+                    int size = size(page,launcher);
                     int cell = (int) cellWidth.invoke(page);
                     int iconInset = Math.max(0, (cell - size) / 2);
                     if (size <= 0 || cell <= 0) continue;
@@ -748,6 +827,7 @@ final class GoogleDock {
     private static final class DockWidgetTransition {
         private final Method getHost;
         private final Method createView;
+        private final Class<?> widgetType;
         private final Method castInfo;
         private final Method keepNoPadding;
         private final Method getTransition;
@@ -776,14 +856,19 @@ final class GoogleDock {
         private DockWidgetTransition(XposedModule module, Class<?> launcher, ClassLoader loader)
                 throws ReflectiveOperationException {
             getHost = launcher.getMethod("getAppWidgetHost");
-            createView = getHost.getReturnType().getMethod("createViewOnly", Context.class);
-            var customHost = loader.loadClass("com.android.launcher3.widget.CustomLauncherAppWidgetHostView");
+            Method factory;
+            try { factory = getHost.getReturnType().getMethod("createViewOnly",Context.class); }
+            catch (NoSuchMethodException missing) { factory = null; }
+            createView = factory;
+            var customHost = Platform.resolve(loader,"com.android.launcher3.widget.CustomLauncherAppWidgetHostView");
+            widgetType = customHost;
             keepNoPadding = customHost.getMethod("setKeeNoNeedPadding", boolean.class);
-            castInfo = loader.loadClass("com.android.launcher3.widget.LauncherAppWidgetProviderInfo")
+            castInfo = Platform.resolve(loader,"com.android.launcher3.widget.LauncherAppWidgetProviderInfo")
                     .getMethod("fromProviderInfo", Context.class, AppWidgetProviderInfo.class);
-            getTransition = loader.loadClass("com.android.launcher3.uioverrides.QuickstepLauncher")
+            getTransition = Platform.resolve(loader,"com.android.launcher3.uioverrides.QuickstepLauncher","com.android.launcher3.Launcher")
                     .getMethod("getAppTransitionManager");
-            launchOptions = getTransition.getReturnType().getMethod("getActivityLaunchOptions", View.class);
+            launchOptions = Members.variant(getTransition.getReturnType(), "getActivityLaunchOptions",
+                    new Class<?>[]{View.class},new Class<?>[]{View.class,android.os.Bundle.class});
             backAnimationRunning = getTransition.getReturnType().getMethod("isBackAnimationRunning");
             Method dockReturn;
             try {
@@ -802,14 +887,30 @@ final class GoogleDock {
             remoteAdapter = ActivityOptions.class.getMethod("getRemoteAnimationAdapter");
             registerAnimation = taskService.getReturnType().getMethod("registerRemoteAnimationForNextActivityStart",
                     String.class, remoteAdapter.getReturnType(), android.os.IBinder.class);
-            var resetScale = customHost.getMethod("resetScale");
-            module.hook(customHost.getDeclaredMethod("scaleFirstChildIfNeeded"))
-                    .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                        Object result = chain.proceed();
-                        if (dockViews.containsKey(chain.getThisObject())) resetScale.invoke(chain.getThisObject());
-                        return result;
-                    });
-            module.hook(customHost.getDeclaredMethod("onLongClick", View.class))
+            Method longClick = Members.find(customHost,"onLongClick",View.class);
+            if (factory != null) {
+                var resetScale = customHost.getMethod("resetScale");
+                module.hook(Members.find(customHost,"scaleFirstChildIfNeeded"))
+                        .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                            Object result = chain.proceed();
+                            if (dockViews.containsKey(chain.getThisObject())) resetScale.invoke(chain.getThisObject());
+                            return result;
+                        });
+            } else {
+                // In 17.5 the scaling code was inlined in onLayout.
+                var child = customHost.getMethod("getWidgetChild");
+                var layout = Members.find(customHost,"onLayout",boolean.class,int.class,int.class,int.class,int.class);
+                module.hook(layout).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    Object result = chain.proceed();
+                    Object view = chain.getThisObject();
+                    if (dockViews.containsKey(view) && child.invoke(view) instanceof View content) {
+                        content.setScaleX(1f);
+                        content.setScaleY(1f);
+                    }
+                    return result;
+                });
+            }
+            module.hook(longClick)
                     .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                         var view = (View) chain.getThisObject();
                         if (!dockViews.containsKey(view)) return chain.proceed();
@@ -836,7 +937,10 @@ final class GoogleDock {
             Context launcher = launcherContext(context);
             if (launcher == null) return null;
             try {
-                var view = (AppWidgetHostView) createView.invoke(getHost.invoke(launcher), launcher);
+                // Calling the launcher's onCreateView would register a foreign ID in its own host.
+                var view = (AppWidgetHostView) (createView == null
+                        ? widgetType.getConstructor(Context.class).newInstance(launcher)
+                        : createView.invoke(getHost.invoke(launcher), launcher));
                 keepNoPadding.invoke(view, true);
                 dockViews.put(view, true);
                 return view;
@@ -895,11 +999,11 @@ final class GoogleDock {
                                 Pair<?, ?> response = (Pair<?, ?>) resolve.invoke(args[2], source);
                                 Pair<?, ?> selected = response;
                                 boolean nativeAnimation = bar != null && LaunchRequest.GOOGLE.equals(intent.getCreatorPackage())
-                                        && createView.getReturnType().isInstance(bar.widget);
+                                        && widgetType.isInstance(bar.widget);
                                 if (nativeAnimation) {
                                     try {
                                         Object manager = getTransition.invoke(launcherContext(bar.getContext()));
-                                        var animation = (ActivityOptions) options.get(launchOptions.invoke(manager, bar.widget));
+                                        var animation = (ActivityOptions) options.get(launchOptions.getParameterCount()==1 ? launchOptions.invoke(manager,bar.widget) : launchOptions.invoke(manager,bar.widget,new android.os.Bundle()));
                                         if (intent.isActivity()) {
                                             // Keep the widget's visible-host launch opt-in with the native animation.
                                             animation.setPendingIntentBackgroundActivityStartMode(

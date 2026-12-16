@@ -30,7 +30,7 @@ final class SystemUiFonts {
         var utils = Class.forName("com.oplus.util.OplusFontUtils");
         var extension = Class.forName("android.graphics.ITypefaceExt");
         var getTypeface = extension.getMethod("getTypeface");
-        var current = utils.getSuperclass().getDeclaredField("sCurrentTypefaces");
+        var current = Platform.field(utils,"sCurrentTypefaces");
         current.setAccessible(true);
         var fonts = new SystemUiFonts(module.getModuleApplicationInfo().sourceDir);
 
@@ -50,10 +50,16 @@ final class SystemUiFonts {
             }
             return result;
         };
-        module.hook(utils.getDeclaredMethod("flipTypeface", extension, Paint.class))
-                .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(preserveWeight);
-        module.hook(utils.getDeclaredMethod("flipTypeface", extension))
-                .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(preserveWeight);
+        int installed=0;
+        for (Class<?>[] args : new Class<?>[][]{{extension,Paint.class},{extension}}) {
+            try {
+                var flip=Members.find(utils,"flipTypeface",args);
+                if (flip.getReturnType()!=Typeface.class) continue;
+                module.hook(flip).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(preserveWeight);
+                installed++;
+            } catch (NoSuchMethodException absent) { /* Some releases ship only one overload. */ }
+        }
+        if (installed==0) throw new NoSuchMethodException("No compatible flipTypeface overload");
         module.hook(TextView.class.getDeclaredMethod("onMeasure", int.class, int.class))
                 .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     var view = (TextView) chain.getThisObject();

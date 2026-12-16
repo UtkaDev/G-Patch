@@ -28,6 +28,11 @@ public final class UtkaApplication extends Application implements XposedServiceH
             sync(this);
         }
         BACKGROUND.execute(() -> {
+            try {
+                DexProfiles.prepare(this,bound.getRemotePreferences(PREFERENCE_GROUP));
+            } catch (RuntimeException | LinkageError e) {
+                Log.w("UtkaTS","Launcher profile sync unavailable",e);
+            }
             if (Diagnostics.previouslyAuthorized(this) && missingScope(this).isEmpty()) {
                 DiagnosticsService.ensureRunning(this);
             }
