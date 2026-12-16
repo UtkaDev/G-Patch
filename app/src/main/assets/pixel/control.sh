@@ -10,6 +10,8 @@ content(){ /system/bin/content "$@" </dev/null; }
 targets=map
 [ ! -s resolved ] || targets=resolved
 resolve_map(){
+ # Windows checkouts can append CR to every target filename.
+ tr -d '\r' < map > map.lf || return 1
  : > resolved.new || return 1
  while read file target;do
    if [ -f "$target" ];then
@@ -21,7 +23,8 @@ resolve_map(){
        if [ -f "$alt" ];then echo "$file $alt" >> resolved.new;break;fi
      done
    fi
- done < map
+ done < map.lf
+ rm -f map.lf
  [ -s resolved.new ] && sort -u resolved.new > resolved && rm -f resolved.new
 }
 bind_ui(){

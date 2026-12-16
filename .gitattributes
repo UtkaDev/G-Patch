@@ -8,3 +8,4 @@ gradlew.bat text eol=crlf
 *.java text eol=lf
 *.ttf binary
 *.md text eol=lf
+app/src/main/assets/pixel/map text eol=lf

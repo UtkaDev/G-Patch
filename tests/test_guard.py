@@ -36,6 +36,15 @@ class Guard(unittest.TestCase):
             for n in (2, 3):
                 self.assertEqual(shell(script, (host+"\n")*n), result if n == 3 else "")
 
+    def test_pixel_map_line_endings(self):
+        src = (ASSETS / "pixel/control.sh").read_text()
+        logic = src[src.index("resolve_map(){"):src.index("bind_ui(){")]
+        self.assertNotIn(b"\r", (ASSETS / "pixel/map").read_bytes())
+        for ending in (r"\n", r"\r\n"):
+            cmd = "touch sample; printf 'Lock sample" + ending + "' > map\n"
+            cmd += "resolve_map && cat resolved; rm -f sample map resolved resolved.new map.lf"
+            self.assertEqual(shell(logic + cmd), "Lock sample")
+
     def test_pixel_binder_input(self):
         script = (ASSETS / "pixel/control.sh").read_text()
         for tool in ("settings", "content"):

@@ -85,15 +85,17 @@ final class PixelSounds {
                 return;
             }
             toggle.setEnabled(false);
+            toggle.setText(on ? "Подготовка звуков Pixel…" : "Восстановление звуков…");
             UtkaApplication.BACKGROUND.execute(() -> {
                 boolean ok=(!on||Safety.arm(a,"pixel")) && apply(a,on);
                 a.runOnUiThread(() -> {
                     if(a.isDestroyed())return;
                     toggle.setChecked(enabled(a));
+                    toggle.setText("Google Pixel System Sounds");
                     toggle.setEnabled(true);
                     Toast.makeText(a,ok && enabled(a)==on ?
-                        "Для обновления кеша звуков перезагрузите устройство" :
-                        "Не удалось изменить звуки. Проверьте root и журнал UtkaPixel",Toast.LENGTH_LONG).show();
+                        "Перезагрузите устройство, чтобы применить изменения звуков" :
+                        "Не удалось применить изменения звуков. Подробности в журнале UtkaPixel",Toast.LENGTH_LONG).show();
                 });
             });
         });
