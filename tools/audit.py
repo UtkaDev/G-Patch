@@ -62,7 +62,7 @@ def history():
 def apk(path):
     with zipfile.ZipFile(path) as archive:
         for name in archive.namelist():
-            if name.startswith("assets/") and (FORBIDDEN.search(name) or name.endswith("testers.jpg")):
+            if name.startswith("assets/") and (FORBIDDEN.search(name) or name.endswith(("testers.jpg", ".ogg"))):
                 errors.append((name, "private asset"))
             data = archive.read(name)
             check(name, data, True)

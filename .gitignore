@@ -36,3 +36,6 @@ __pycache__/
 **/keystore.properties
 **/logcat*
 **/adb.log*
+
+__pycache__/
+*.pyc
