@@ -6,8 +6,8 @@ android {
     defaultConfig {
         minSdk 35
         targetSdk 35
-        versionCode 60
-        versionName '1.4.0-rc.3'
+        versionCode 63
+        versionName '1.4.0-rc.6-extera-test'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

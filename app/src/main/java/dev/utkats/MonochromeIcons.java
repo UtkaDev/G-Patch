@@ -30,6 +30,8 @@ import java.util.WeakHashMap;
 
 final class MonochromeIcons {
     private static final String TAG = "UtkaTS";
+    private static final String EXTERA = "com.exteragram.messenger";
+    private boolean exteraReported;
     private final Experiment experiment;
     private final Method entryIcons;
     private final Method entryNotification;
@@ -114,27 +116,74 @@ final class MonochromeIcons {
                 loader.loadClass("com.android.systemui.statusbar.phone.LightBarTransitionsController$Factory"),
                 loader.loadClass("com.android.systemui.dump.DumpManager"),
                 loader.loadClass("com.android.systemui.statusbar.phone.OplusDarkIconDispatcherEx"));
-        var dispatch = dispatcher.getDeclaredMethod("applyIconTint$3");
+        // R8 renumbers applyIconTint across SystemUI builds. Match the signature too.
+        var tintCallbacks = new java.util.ArrayList<Method>();
+        for (Method m : dispatcher.getDeclaredMethods()) {
+            if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) || m.getReturnType()!=void.class) continue;
+            if (m.getParameterCount()==0 && m.getName().matches("applyIconTint([$][0-9]+)?")) {
+                tintCallbacks.add(m);
+            }
+        }
+        if (tintCallbacks.isEmpty()) {
+            for (Method m : dispatcher.getDeclaredMethods()) {
+                if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) || m.getReturnType()!=void.class
+                        || m.getParameterCount()!=1) continue;
+                Class<?> arg = m.getParameterTypes()[0];
+                if ((m.getName().equals("applyDarkIntensity") && arg==float.class)
+                        || (m.getName().equals("setIconsDarkArea") && Collection.class.isAssignableFrom(arg))) {
+                    tintCallbacks.add(m);
+                }
+            }
+        }
         Class<?> stockController = loader.loadClass(
                 "com.oplus.systemui.statusbar.phone.StatusBarIconControllerExImpl");
         Class<?> iconView = getDescriptor.getDeclaringClass();
-        var wrap = stockController.getDeclaredMethod("updateStatusBarIconDrawable",
-                Drawable.class, iconView, StatusBarNotification.class);
-        Class<?> deferred = loader.loadClass(stockController.getName() + "$updateStatusBarIconDrawable$1$1");
-        var finishWrap = deferred.getDeclaredMethod("invokeSuspend", Object.class);
-        Field wrapTarget = field(deferred, "$statusBarIconView");
-        Object completed = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null);
+        Method wrap;
+        try {
+            wrap = stockController.getDeclaredMethod("updateStatusBarIconDrawable",
+                    boolean.class, Drawable.class, iconView, StatusBarNotification.class);
+        } catch (NoSuchMethodException legacy) {
+            wrap = stockController.getDeclaredMethod("updateStatusBarIconDrawable",
+                    Drawable.class, iconView, StatusBarNotification.class);
+        }
+        boolean roundJob = wrap.getParameterCount() == 4;
+        int viewIndex = roundJob ? 2 : 1;
         var hooks = new java.util.ArrayList<XposedModule.HookHandle>();
         try {
             // ColorOS's launcher-icon wrapper can finish after our small icon has been installed.
             hooks.add(module.hook(wrap).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (originals.containsKey(chain.getArg(1))) return false;
+                if (originals.containsKey(chain.getArg(viewIndex))) return false;
                 return chain.proceed();
             }));
-            hooks.add(module.hook(finishWrap).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                if (originals.containsKey(wrapTarget.get(chain.getThisObject()))) return completed;
-                return chain.proceed();
-            }));
+            try {
+                // Block the final UI callback only while this view carries our mask.
+                String suffix = roundJob ? "$scheduleRoundRectIconJob$job$1$1" : "$updateStatusBarIconDrawable$1$1";
+                Class<?> deferred = loader.loadClass(stockController.getName() + suffix);
+                var finishWrap = deferred.getDeclaredMethod("invokeSuspend", Object.class);
+                Field wrapTarget = field(deferred, roundJob ? "$iconView" : "$statusBarIconView");
+                Object completed = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null);
+                hooks.add(module.hook(finishWrap).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    if (originals.containsKey(wrapTarget.get(chain.getThisObject()))) return completed;
+                    return chain.proceed();
+                }));
+            } catch (ReflectiveOperationException | LinkageError missing) {
+                Log.i(TAG, "ExteraTest: no deferred ColorOS wrapper, tracking icon updates");
+            }
+            if (roundJob) {
+                Method classify = stockController.getDeclaredMethod("updateStatusBarIconGrayScale",
+                        Drawable.class, iconView, StatusBarNotification.class);
+                hooks.add(module.hook(classify).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    if (!(chain.getArg(1) instanceof View target) || !originals.containsKey(target))
+                        return chain.proceed();
+                    // SystemUI 17.99 also checks the app-icon policy even for a
+                    // grayscale drawable. Mirror the two writes for our masks.
+                    int tag = target.getResources().getIdentifier("icon_is_grayscale", "id", "com.android.systemui");
+                    if (tag != 0) target.setTag(tag, Boolean.TRUE);
+                    setColorable.invoke(target, true);
+                    return null;
+                }));
+            }
+            Log.i(TAG, "ExteraTest: wrapper=" + wrap.getParameterCount() + " viewIndex=" + viewIndex);
             hooks.add(module.hook(grayscale).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 if (chain.getArg(0) instanceof View view && originals.containsKey(view)) return true;
                 return chain.proceed();
@@ -144,7 +193,8 @@ final class MonochromeIcons {
                 dispatchers.put((int) chain.getArg(0), chain.getThisObject());
                 return result;
             }));
-            hooks.add(module.hook(dispatch).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            Log.i(TAG, "ExteraTest: tint callbacks=" + tintCallbacks);
+            for (Method dispatch : tintCallbacks) hooks.add(module.hook(dispatch).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
                     for (View view : patchedViews()) updateTint((ImageView) view);
@@ -211,7 +261,10 @@ final class MonochromeIcons {
         Object current = getDescriptor.invoke(view);
         if (current == null) return;
         Original previous = originals.get(view);
-        if (previous != null && current == previous.replacement()) return;
+        if (previous != null && current == previous.replacement()) {
+            if (EXTERA.equals(notification.getPackageName())) updateTint((ImageView) view);
+            return;
+        }
         Icon small = null;
         try {
             small = notificationIcon(view.getContext(), notification);
@@ -242,6 +295,27 @@ final class MonochromeIcons {
         }
         setColorable.invoke(view, true);
         updateTint((ImageView) view);
+        if (EXTERA.equals(notification.getPackageName())) {
+            // OEM decoration can arrive after the initial descriptor update.
+            Original installed = originals.get(view);
+            Icon mask = small;
+            view.postDelayed(() -> {
+                if (!enabled || !view.isAttachedToWindow() || originals.get(view) != installed
+                        || !EXTERA.equals(icons.get(view) == null ? null : icons.get(view).getPackageName())) return;
+                try {
+                    if (getDescriptor.invoke(view) != installed.replacement()) return;
+                    ImageView image = (ImageView) view;
+                    image.setImageIcon(mask);
+                    updateTint(image);
+                    if (!exteraReported) {
+                        exteraReported = true;
+                        Log.i(TAG, "ExteraTest: status mask reapplied, tint=" + (image.getImageTintList() != null));
+                    }
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                    Log.w(TAG, "ExteraTest: delayed tint skipped", error);
+                }
+            }, 350);
+        }
         if (loggedIconConversions.add(notification.getPackageName())) {
             Log.i(TAG, "Monochrome notification icon converted for " + notification.getPackageName());
         }
@@ -260,6 +334,22 @@ final class MonochromeIcons {
     }
 
     private Icon notificationIcon(Context context, StatusBarNotification event) throws ReflectiveOperationException {
+        if (EXTERA.equals(event.getPackageName())) {
+            try {
+                var resources = context.getPackageManager().getResourcesForApplication(EXTERA);
+                int id = resources.getIdentifier("notification", "drawable", EXTERA);
+                if (id != 0) {
+                    Icon mask = alphaMask(resources.getDrawable(id, null), context, false);
+                    if (mask != null) {
+                        if (loggedIconSources.add(EXTERA)) Log.i(TAG, "ExteraTest: drawable/notification selected");
+                        return mask;
+                    }
+                }
+                if (loggedIconFallbacks.add("extera-resource")) Log.w(TAG, "ExteraTest: missing glyph, using notification");
+            } catch (PackageManager.NameNotFoundException | RuntimeException | LinkageError error) {
+                if (loggedIconFallbacks.add("extera-resource")) Log.w(TAG, "ExteraTest: using fallback", error);
+            }
+        }
         var notification = event.getNotification();
         // ColorOS can replace getSmallIcon() with the launcher icon. It saves the
         // app's actual small icon in this extra before performing that replacement.
@@ -360,7 +450,11 @@ final class MonochromeIcons {
         var display = view.getDisplay();
         if (display == null) return;
         Object dispatcher = dispatchers.get(display.getDisplayId());
-        if (dispatcher == null) return;
+        if (dispatcher == null) {
+            int originalTint = (int) getStaticColor.invoke(view);
+            if (Color.alpha(originalTint)!=0) view.setImageTintList(ColorStateList.valueOf(originalTint));
+            return;
+        }
         int tint = (int) systemTint.invoke(null, tintAreas.get(dispatcher), view, iconTint.getInt(dispatcher));
         setColorable.invoke(view, true);
         staticColor.invoke(view, tint);
