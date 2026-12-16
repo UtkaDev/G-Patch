@@ -1,9 +1,9 @@
 # G-Patch
 
-**[Pre-release 1.4.0-rc.1](https://github.com/UtkaDev/G-Patch/releases/tag/v1.4.0-rc.1)** · **[Download APK](https://github.com/UtkaDev/G-Patch/releases/download/v1.4.0-rc.1/G-Patch-1.4.0-rc.1.apk)**
-
 > [!WARNING]
 > **Use G-Patch at your own risk.** The software is provided as is, without warranty. To the fullest extent permitted by applicable law, the authors and contributors accept no liability for bootloops, bricked devices, data loss, system failures or any other damage arising from installing, using, updating or removing G-Patch. Back up your data and prepare a recovery method before installation.
+
+**[Pre-release 1.4.0-rc.1](https://github.com/UtkaDev/G-Patch/releases/tag/v1.4.0-rc.1)** · **[Download APK](https://github.com/UtkaDev/G-Patch/releases/download/v1.4.0-rc.1/G-Patch-1.4.0-rc.1.apk)**
 
 [Русский](README_RU.md) · [Compatibility](COMPATIBILITY.md) · [Audit](AUDIT.md)
 
