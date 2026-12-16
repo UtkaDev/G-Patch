@@ -70,12 +70,13 @@ final class Platform {
         var candidates=new LinkedHashSet<String>();
         if(family()==Family.LEGACY)candidates.add("com.android.launcher3.Hotseat");
         candidates.add("com.android.launcher3.OplusHotseat");
-        candidates.add("com.android.launcher3.Hotseat");
         candidates.add("com.oplus.launcher.OplusHotseat");
+        candidates.add("com.android.launcher3.Hotseat");
         for(String name:candidates)try{
             var type=resolve(l,name);
+            method(type,"onDragEnd");
             type.getMethod("getShortcutsAndWidgets");
-            type.getMethod("removeViewNative",android.view.View.class);
+            method(type,"onInterceptTouchEvent",android.view.MotionEvent.class);
             method(type,"onLayout",boolean.class,int.class,int.class,int.class,int.class);
             field(type,"mHasVerticalHotseat");
             return type;

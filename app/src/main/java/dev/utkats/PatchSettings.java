@@ -111,6 +111,22 @@ public final class PatchSettings extends ContentProvider {
     }
 
     @Override
+    public android.content.res.AssetFileDescriptor openAssetFile(Uri uri,String mode)
+            throws java.io.FileNotFoundException {
+        String caller=getCallingPackage();
+        String key=uri.getLastPathSegment();
+        if(!"r".equals(mode) || key==null || !("/pixel/"+key).equals(uri.getPath())
+                || !("com.oplus.camera".equals(caller) || "com.oplus.screenshot".equals(caller)
+                || "com.android.nfc".equals(caller))
+                || !java.util.Set.of("camera_click","VideoRecord","VideoStop","NFCSuccess","NFCFailure").contains(key)
+                || android.provider.Settings.Global.getInt(getContext().getContentResolver(),"utka_pixel_sounds",0)!=1)
+            throw new java.io.FileNotFoundException("Unavailable sound");
+        var file=new java.io.File(PixelSounds.pack(getContext()),"ui/"+key+".ogg");
+        var descriptor=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+        return new android.content.res.AssetFileDescriptor(descriptor,0,descriptor.getStatSize());
+    }
+
+    @Override
     public boolean onCreate() { return true; }
 
     @Override

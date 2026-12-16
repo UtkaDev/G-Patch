@@ -5,6 +5,17 @@ import android.media.SoundPool;
 import android.provider.Settings;
 import android.util.Log;
 final class PixelEvents {
+    private static AssetFileDescriptor sound(Context ctx,String name) throws Exception {
+        try {
+            return ctx.createPackageContext("dev.utkats",0).getAssets().openFd("pixel/ui/"+name+".ogg");
+        } catch(java.io.IOException | android.content.pm.PackageManager.NameNotFoundException missing) {
+            var uri=android.net.Uri.parse("content://dev.utkats.settings/pixel/"+name);
+            var result=ctx.getContentResolver().openAssetFileDescriptor(uri,"r");
+            if(result==null)throw new java.io.FileNotFoundException(name);
+            return result;
+        }
+    }
+
     static void install(UtkaModule module,String pkg){
         if("com.oplus.screenshot".equals(pkg)){
             try{
@@ -15,8 +26,7 @@ final class PixelEvents {
                         try{
                             Context ctx=(Context)Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
                             if(ctx!=null && !Safety.blocked("pixel") && Settings.Global.getInt(ctx.getContentResolver(),"utka_pixel_sounds",0)==1){
-                                var assets=ctx.createPackageContext("dev.utkats",0).getAssets();
-                                var fd=assets.openFd("pixel/ui/camera_click.ogg");
+                                var fd=sound(ctx,"camera_click");
                                 Log.i("UtkaPixel","screenshot "+name+" -> camera_click");
                                 return fd;
                             }
@@ -48,8 +58,7 @@ final class PixelEvents {
                             default -> null;
                         };
                         if(name!=null && !Safety.blocked("pixel") && Settings.Global.getInt(ctx.getContentResolver(),"utka_pixel_sounds",0)==1){
-                            Context app=ctx.createPackageContext("dev.utkats",0);
-                            try(AssetFileDescriptor fd=app.getAssets().openFd("pixel/ui/"+name+".ogg")){
+                            try(AssetFileDescriptor fd=sound(ctx,name)){
                                 int sample=((SoundPool)c.getThisObject()).load(fd,(int)c.getArg(2));
                                 if(sample!=0){Log.i("UtkaPixel",pkg+" "+resource+" -> "+name);return sample;}
                             }

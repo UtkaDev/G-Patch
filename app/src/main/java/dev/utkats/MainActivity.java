@@ -36,6 +36,14 @@ import com.google.android.material.color.MaterialColors;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 public final class MainActivity extends AppCompatActivity {
+    private final androidx.activity.result.ActivityResultLauncher<String[]> soundArchive =
+        registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+            uri -> { if(uri!=null) PixelSounds.importPack(this,uri); });
+
+    void chooseSounds() {
+        soundArchive.launch(new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"});
+    }
+
     private static final long SCOPE_RECONNECT_MS = 5_000;
     private final java.util.Map<String, MaterialSwitch> dockModeSwitches = new java.util.HashMap<>();
     private TextView assistantStatus;

@@ -33,6 +33,10 @@ python -m unittest discover -s tests -v
 
 Find APKs in `app/build/outputs/apk`. Release builds require external signing for installation. Set GPATCH_KEYSTORE to an absolute path outside Git and supply GPATCH_STORE_PASSWORD, GPATCH_KEY_ALIAS and GPATCH_KEY_PASSWORD through the environment. Keep the signing identity stable.
 
+### Pixel System Sounds
+
+Turn on **Google Pixel System Sounds** and select your own original **Pixel Stock Sounds v1.0** ZIP (Pixel XL / 2 XL, PPR2.180905.005). Confirm activation after verification. Reboot to refresh cached sounds. No PC or rebuild is required. The importer accepts the 93 catalogued OGG files under ui, alarms, notifications and ringtones, ignores unrelated files and never runs archive scripts. The check is offline. Missing or modified audio cancels import. The project does not distribute the audio.
+
 ### Private build
 
 The public source omits proprietary audio and tester contact details. With a licensed local audio tree containing ui, alarms, notifications and ringtones, run

@@ -102,10 +102,32 @@ final class GoogleDock {
         transition = DockWidgetTransition.create(module, launcher, loader);
     }
 
+    private static Method directRemoval(Class<?> type) throws NoSuchMethodException {
+        try { return Platform.method(type, "removeViewNative", View.class); }
+        catch (NoSuchMethodException absent) { return ViewGroup.class.getMethod("removeView", View.class); }
+    }
+
+    private void detachBar(ViewGroup parent, View bar, Method removal) throws ReflectiveOperationException {
+        // CellLayout.removeView targets the shortcut grid, but our bar is a direct child.
+        if (removal.getDeclaringClass() == ViewGroup.class) {
+            module.getInvoker(removal).invokeSpecial(parent, bar);
+        } else removal.invoke(parent, bar);
+    }
+
+    private static Method closeTarget(Class<?> launcher) throws NoSuchMethodException {
+        try {
+            return Platform.method(launcher, "getFirstMatchForAppClose",
+                    int.class, String.class, android.os.UserHandle.class, boolean.class);
+        } catch (NoSuchMethodException changed) {
+            return Platform.method(launcher, "getFirstMatchForAppClose",
+                    int.class, android.os.UserHandle.class, String.class);
+        }
+    }
+
     static void install(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
         var hotseat = Platform.hotseat(loader);
         var icons = hotseat.getMethod("getShortcutsAndWidgets");
-        var removeChild = hotseat.getMethod("removeViewNative", View.class);
+        var removeChild = directRemoval(hotseat);
         var vertical = Platform.field(hotseat,"mHasVerticalHotseat");
         vertical.setAccessible(true);
         var launcher = loader.loadClass("com.android.launcher3.Launcher");
@@ -120,6 +142,14 @@ final class GoogleDock {
         var item = loader.loadClass("com.android.launcher3.model.data.ItemInfo");
         var component = item.getMethod("getTargetComponent");
         var drag = loader.loadClass("com.android.launcher3.DropTarget$DragObject");
+        var close = closeTarget(colorLauncher);
+        Method dragOver = null;
+        try {
+            dragOver = Platform.method(hotseat, "onDragOver", drag);
+        } catch (NoSuchMethodException moved) {
+            Platform.method(workspaceClass, "onDragOver", drag);
+        }
+        int packageIndex = close.getParameterTypes()[1] == String.class ? 1 : 2;
         var dock = new GoogleDock(module, launcher, loader);
         dock.hookBackTargetLookups(loader, getHotseat, item, component);
         var grid = DesktopGrid.create(launcher, getWorkspace, cellLayout);
@@ -143,7 +173,7 @@ final class GoogleDock {
                     return result;
                 });
 
-        module.hook(hotseat.getDeclaredMethod("onInterceptTouchEvent", MotionEvent.class))
+        module.hook(Platform.method(hotseat,"onInterceptTouchEvent", MotionEvent.class))
                 .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     var bar = dock.bars.get(chain.getThisObject());
                     var event = (MotionEvent) chain.getArg(0);
@@ -155,7 +185,7 @@ final class GoogleDock {
                     }
                     return chain.proceed();
                 });
-        module.hook(hotseat.getDeclaredMethod("onDragEnter", drag))
+        module.hook(Platform.method(hotseat,"onDragEnter", drag))
                 .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     var bar = dock.bars.get(chain.getThisObject());
                     if (bar != null && !dock.stacked) {
@@ -165,12 +195,16 @@ final class GoogleDock {
                     }
                     return chain.proceed();
                 });
-        module.hook(hotseat.getDeclaredMethod("onDragOver", drag))
-                .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
-                    if (dock.locked(chain.getThisObject())) return false;
-                    return chain.proceed();
-                });
-        module.hook(hotseat.getDeclaredMethod("onDragEnd"))
+        // 17.5 routes drag-over through Workspace. Its drop layout hooks below
+        // reject only locked docks without consuming drags over the desktop.
+        if (dragOver != null) {
+            var over = dragOver;
+            module.hook(over).setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (dock.locked(chain.getThisObject())) return over.getReturnType() == boolean.class ? Boolean.FALSE : null;
+                return chain.proceed();
+            });
+        }
+        module.hook(Platform.method(hotseat,"onDragEnd"))
                 .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     Object result = chain.proceed();
                     var bar = dock.bars.get(chain.getThisObject());
@@ -211,12 +245,11 @@ final class GoogleDock {
                     }
                     return chain.proceed();
                 });
-        module.hook(colorLauncher.getDeclaredMethod("getFirstMatchForAppClose",
-                        int.class, String.class, android.os.UserHandle.class, boolean.class))
+        module.hook(close)
                 .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     var bar = dock.bars.get(getHotseat.invoke(chain.getThisObject()));
                     if (bar == null) return chain.proceed();
-                    if (dock.transition != null && LaunchRequest.GOOGLE.equals(chain.getArg(1)) && bar.openedFromWidget
+                    if (dock.transition != null && LaunchRequest.GOOGLE.equals(chain.getArg(packageIndex)) && bar.openedFromWidget
                             && bar.getVisibility() == View.VISIBLE) {
                         bar.postDelayed(() -> bar.openedFromWidget = false, 500);
                         Log.d("UtkaTS", "Google dock returned the widget as the launcher animation target");
@@ -226,7 +259,7 @@ final class GoogleDock {
                     boolean back = dock.isBackTransition(chain.getThisObject());
                     BackPhase phase = dock.backPhase.get();
                     if (dock.swipe && (!back || phase != null)
-                            && matchesPackage(bar, item, component, (String) chain.getArg(1))) {
+                            && matchesPackage(bar, item, component, (String) chain.getArg(packageIndex))) {
                         bar.backWithoutDockIconUntil = 0;
                         dock.prepareHomeReturn(bar, chain.getThisObject());
                         if (phase == BackPhase.PREVIEW) {
@@ -467,7 +500,7 @@ final class GoogleDock {
         ViewGroup parent = stacked && hotseat.getParent() instanceof FrameLayout container ? container : hotseat;
         if (bar != null && (!enabled || !horizontal || bar.shortcuts != shortcuts)) {
             bar.restore();
-            if (bar.getParent() == hotseat) removeChild.invoke(hotseat, bar);
+            if (bar.getParent() == hotseat) detachBar(hotseat, bar, removeChild);
             else if (bar.getParent() instanceof ViewGroup oldParent) oldParent.removeView(bar);
             bars.remove(hotseat);
             bar = null;
@@ -508,7 +541,7 @@ final class GoogleDock {
             }
         }
         if (bar.getParent() != parent) {
-            if (bar.getParent() == hotseat) removeChild.invoke(hotseat, bar);
+            if (bar.getParent() == hotseat) detachBar(hotseat, bar, removeChild);
             else if (bar.getParent() instanceof ViewGroup oldParent) oldParent.removeView(bar);
             bar.setTranslationX(0f);
             parent.addView(bar, parent == hotseat
