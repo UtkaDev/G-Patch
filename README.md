@@ -1,5 +1,8 @@
 # G-Patch
 
+> [!WARNING]
+> **Use G-Patch at your own risk.** The software is provided as is, without warranty. To the fullest extent permitted by applicable law, the authors and contributors accept no liability for bootloops, bricked devices, data loss, system failures or any other damage arising from installing, using, updating or removing G-Patch. Back up your data and prepare a recovery method before installation.
+
 [Русский](README_RU.md) · [Compatibility](COMPATIBILITY.md) · [Audit](AUDIT.md)
 
 An experimental LSPosed module for ColorOS. It integrates Google search gestures, launcher and dock customizations, monochrome icons, scrolling translation, font changes, Google Phone integration and optional Pixel system sounds. The corresponding Google apps and their services must already support the requested capabilities.
@@ -38,4 +41,4 @@ python tools/import_sounds.py /path/to/system/media/audio
 ./gradlew -PlocalPack=true :app:assembleDebug
 ```
 
-Keep private builds local. Optional private/assets/community.properties keys are inName, inId, cnName and cnId. Set source_url in community.xml once a public URL exists. See [third-party notices](THIRD_PARTY.md) and [MIT terms](LICENSE).
+Keep private builds local. Optional private/assets/community.properties keys are inName, inId, cnName and cnId. See [third-party notices](THIRD_PARTY.md) and [MIT terms](LICENSE).

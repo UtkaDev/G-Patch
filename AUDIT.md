@@ -18,12 +18,3 @@ The app manifest requests no Internet permission. Diagnostic capture is opt-in. 
 Test all features both alone and together on spare hardware. Include real rollback, cold boot after interrupted installation, multi-hour memory profiling, actual event playback, upgrade and removal. Repeat on ColorOS 15 and 17 and other OEM variants. Review the 49 warnings and rerun with a compatible lint engine. Run CI and sign with the owner's release identity.
 
 When attribution is ambiguous, the guard can quarantine multiple features on the same host. Individual crash attribution and complete removal are unverified. If stock URI restoration fails, imported media is retained. Reset tones manually before removal. A separate phone support installation may require its own cleanup. No public release tag has been issued.
-
-## Publication after approval
-
-Configure the protected release environment and GPATCH_KEYSTORE_BASE64 plus the three credential secrets listed in README.md. Only a manual run on main creates a signed archive. No workflow publishes a release.
-
-```sh
-git remote add origin https://github.com/OWNER/REPOSITORY.git
-git push -u origin main
-```
