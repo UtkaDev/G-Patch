@@ -14,6 +14,7 @@ public final class DiagnosticsService extends Service {
     private static final String CHANNEL = "utka_pre_release_logs";
 
     static void ensureRunning(Context context) {
+        if(!Diagnostics.optedIn(context)) return;
         try {
             context.startForegroundService(new Intent(context, DiagnosticsService.class));
         } catch (IllegalStateException | SecurityException e) {
@@ -32,7 +33,7 @@ public final class DiagnosticsService extends Service {
         startForeground(73, new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_utkats)
                 .setContentTitle("Utka G-Patch")
-                .setContentText("Записывается журнал Pre-Release")
+                .setContentText("Идёт локальная запись журнала")
                 .setContentIntent(open).setOngoing(true).build());
         UtkaApplication.BACKGROUND.execute(() -> {
             if (!Diagnostics.previouslyAuthorized(this) || !UtkaApplication.missingScope(this).isEmpty()
@@ -42,6 +43,7 @@ public final class DiagnosticsService extends Service {
         });
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int id) { return START_STICKY; }
+    @Override public void onDestroy(){Diagnostics.stop();super.onDestroy();}
+    @Override public int onStartCommand(Intent intent, int flags, int id) { return START_NOT_STICKY; }
     @Override public IBinder onBind(Intent intent) { return null; }
 }

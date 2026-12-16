@@ -2,14 +2,11 @@ package dev.utkats;
 
 import android.content.Context;
 import android.content.res.Configuration;
-import android.os.Build;
 import android.os.Process;
 import android.os.UserHandle;
 import android.util.Log;
 
 final class ColorOsFont {
-    private static final String FIRMWARE = "ColorOS"
-            + "ColorOS";
     private static final String ROOT_SCRIPT = """
             set -eu
             folder=/data/format_unclear/font
@@ -76,7 +73,7 @@ final class ColorOsFont {
             """;
 
     static boolean supportedDevice() {
-        return FIRMWARE.equals(Build.FINGERPRINT)
+        return Platform.fontApi()
                 && Process.myUserHandle().equals(UserHandle.getUserHandleForUid(0));
     }
 

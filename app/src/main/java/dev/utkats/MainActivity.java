@@ -136,10 +136,10 @@ public final class MainActivity extends AppCompatActivity {
         var iconsCard = addCard(features);
         addToggle(iconsCard, "Google Monochrome Status Bar Icons", PatchSettings.MONO_ICONS);
         addSpaced(iconsCard, label("Эксперимент. Показывает маленькие значки уведомлений рядом с часами в системном цвете.", 14, false));
-        var edgeCard = addCard(features);
-        addToggle(edgeCard, "Google Edge-to-Edge Everywhere", PatchSettings.EDGE_TO_EDGE);
-        addSpaced(edgeCard, label("Делает непрозрачный фон системных панелей прозрачным. Штатный режим edge-to-edge сохраняется.", 14, false));
+        PixelSounds.add(this, addCard(features));
         addLogs();
+        Safety.add(this,content);
+        Community.add(this,content);
     }
 
     @Override
@@ -152,11 +152,8 @@ public final class MainActivity extends AppCompatActivity {
         assistantStatus.setText(LaunchRequest.isGoogle(assistant)
                 ? "Выбран помощник Google" : "Выберите Google как помощника");
         try {
-            String version = getPackageManager().getPackageInfo(StockPhoneAudio.PHONE, 0).versionName;
-            phoneAudioStatus.setText("248.0.1022333004-downloadable".equals(version)
-                    || "241.0.991235506-downloadable".equals(version)
-                    ? "В установленной сборке «Телефона Google» нет штатных звуковых эмодзи."
-                    : "Включает штатные звуковые эмодзи в совместимой сборке. Добавьте «Телефон Google» в область действия LSPosed и перезапустите его после смены настройки.");
+            getPackageManager().getPackageInfo(StockPhoneAudio.PHONE, 0);
+            phoneAudioStatus.setText("Включает штатные звуковые эмодзи в совместимой сборке. Добавьте «Телефон Google» в область действия LSPosed и перезапустите его после смены настройки.");
         } catch (PackageManager.NameNotFoundException e) {
             phoneAudioStatus.setText("Установите «Телефон Google» со штатными звуковыми эмодзи.");
         }
@@ -273,6 +270,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean hadRoot = rootGranted;
         UtkaApplication.BACKGROUND.execute(() -> {
             boolean root = checkRoot ? Diagnostics.checkRoot(this) : hadRoot;
+            if(root && checkRoot) Safety.ensure(this);
             var missing = UtkaApplication.checkScope(this);
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
@@ -312,10 +310,10 @@ public final class MainActivity extends AppCompatActivity {
         var enabled = new MaterialSwitch(this);
         enabled.setText("Logs");
         enabled.setTextSize(18);
-        enabled.setChecked(true);
-        enabled.setEnabled(false);
+        enabled.setChecked(Diagnostics.optedIn(this));
+        enabled.setOnCheckedChangeListener((v,on) -> Diagnostics.setOptIn(this,on));
         card.addView(enabled, new LinearLayout.LayoutParams(-1, dp(48)));
-        addSpaced(card, label("Автоматическая запись в Pre-Release.", 14, false));
+        addSpaced(card, label("Локальная запись по желанию. Открытие или отправка создаёт снимок журнала.", 14, false));
         var buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         var open = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
@@ -385,15 +383,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showSendOptions(java.io.File file) {
         new MaterialAlertDialogBuilder(this).setTitle("Send Logs")
-                .setMessage("Откройте чат разработчика или прикрепите последний журнал через меню отправки Telegram.")
+                .setMessage("Проверьте журнал на личные данные перед передачей. Получателя выбираете вы.")
                 .setNegativeButton("Отмена", null)
-                .setNeutralButton("Открыть чат", (dialog, which) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("about:blank")));
-                    } catch (ActivityNotFoundException e) {
-                        Toast.makeText(this, "Telegram недоступен", Toast.LENGTH_SHORT).show();
-                    }
-                })
                 .setPositiveButton("Прикрепить", (dialog, which) -> shareLog(file))
                 .show();
     }
@@ -404,12 +395,6 @@ public final class MainActivity extends AppCompatActivity {
         intent.setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         intent.setClipData(ClipData.newRawUri(file.getName(), uri));
-        for (String telegram : new String[] {"org.telegram.messenger", "org.telegram.messenger.web",
-                "org.telegram.messenger.beta"}) {
-            intent.setPackage(telegram);
-            if (intent.resolveActivity(getPackageManager()) != null) break;
-            intent.setPackage(null);
-        }
         try {
             startActivity(Intent.createChooser(intent, "Utka G-Patch Logs"));
         } catch (ActivityNotFoundException e) {
@@ -429,7 +414,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void updateInstalledFont() {
-        if (!ColorOsFont.supportedDevice() || !PatchSettings.local(this, PatchSettings.GOOGLE_SANS)) return;
+        if (Safety.blocked(PatchSettings.GOOGLE_SANS) || !ColorOsFont.supportedDevice() || !PatchSettings.local(this, PatchSettings.GOOGLE_SANS)) return;
         var upgrades = getSharedPreferences("font_upgrades", MODE_PRIVATE);
         if (upgrades.getBoolean("compact_metrics", false)) return;
         new Thread(() -> {
@@ -452,6 +437,23 @@ public final class MainActivity extends AppCompatActivity {
         if (otherDockMode != null) dockModeSwitches.put(key, toggle);
         toggle.setOnCheckedChangeListener((button, checked) -> {
             if (checked == PatchSettings.local(this, key)) return;
+            if (checked && !Boolean.TRUE.equals(toggle.getTag())) {
+                toggle.setEnabled(false);
+                UtkaApplication.BACKGROUND.execute(() -> {
+                    boolean armed=Safety.arm(this,key);
+                    runOnUiThread(() -> {
+                        if(isDestroyed())return;
+                        toggle.setChecked(false);
+                        toggle.setEnabled(true);
+                        if(armed){
+                            toggle.setTag(Boolean.TRUE);
+                            toggle.setChecked(true);
+                            toggle.setTag(null);
+                        } else Toast.makeText(this,"Проверьте root и блокировки в разделе восстановления",Toast.LENGTH_LONG).show();
+                    });
+                });
+                return;
+            }
             if (!PatchSettings.set(this, key, checked)) {
                 toggle.setChecked(!checked);
                 Toast.makeText(this, "Не удалось сохранить настройку", Toast.LENGTH_SHORT).show();

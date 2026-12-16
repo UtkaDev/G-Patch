@@ -17,6 +17,7 @@ public final class UtkaApplication extends Application implements XposedServiceH
     @Override
     public void onCreate() {
         super.onCreate();
+        if(!Diagnostics.optedIn(this) && Diagnostics.hasPreviousCapture(this)) Diagnostics.setOptIn(this,false);
         XposedServiceHelper.registerListener(this);
     }
 
@@ -41,6 +42,11 @@ public final class UtkaApplication extends Application implements XposedServiceH
     // A missing binder can be temporary while LSPosed reconnects to this process.
     static synchronized java.util.List<String> checkScope(Context context) {
         var required = new java.util.ArrayList<>(REQUIRED_SCOPE);
+        var home = context.getPackageManager().resolveActivity(
+                new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME),0);
+        if(home!=null && home.activityInfo!=null && GoogleDock.host(home.activityInfo.packageName)){
+            required.set(required.indexOf(GoogleDock.LAUNCHER),home.activityInfo.packageName);
+        }
         try {
             context.getPackageManager().getPackageInfo(StockPhoneAudio.PHONE, 0);
         } catch (android.content.pm.PackageManager.NameNotFoundException e) {

@@ -30,6 +30,7 @@ final class ProcessFlag {
     }
 
     private synchronized boolean enabled(Context app) throws ReflectiveOperationException {
+        if (Safety.blocked(key)) return false;
         if (remote == null && SystemClock.uptimeMillis() >= retryAt) {
             retryAt = SystemClock.uptimeMillis() + 1_000;
             try {

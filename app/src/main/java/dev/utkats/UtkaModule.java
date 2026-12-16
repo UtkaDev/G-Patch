@@ -22,12 +22,13 @@ public final class UtkaModule extends XposedModule {
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
         processName = param.getProcessName();
+        Log.i(TAG, "Module loaded process=" + processName);
     }
 
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
-        if (Build.VERSION.SDK_INT != 36) return;
-        SystemEdgeToEdge.install(this, param.getClassLoader());
+        Log.i(TAG, "System server starting sdk=" + Build.VERSION.SDK_INT);
+        if (Safety.blocked(PatchSettings.PHONE_AUDIO) || !Safety.first("system_server")) return;
         try {
             PhoneCallAudioPermission.install(this, param.getClassLoader());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -37,14 +38,15 @@ public final class UtkaModule extends XposedModule {
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
-        if (!param.isFirstPackage() || Build.VERSION.SDK_INT != 36) return;
+        if (!param.isFirstPackage() || !Safety.first(param.getPackageName())) return;
         String packageName = param.getPackageName();
+        if(!Safety.blocked("pixel")) PixelEvents.install(this,packageName);
+        if (!Safety.blocked("pixel") && "com.android.settings".equals(packageName) && packageName.equals(processName)) PixelPicker.install(this,param.getClassLoader());
         if ("com.android.systemui".equals(packageName) && packageName.equals(processName)) {
-            MonochromeIcons.install(this, param.getClassLoader());
-            TransparentSystemBars.install(this, param.getClassLoader());
+            if(!Safety.blocked(PatchSettings.MONO_ICONS)) MonochromeIcons.install(this, param.getClassLoader());
         }
-        if ((packageName.equals(processName) && !"android".equals(packageName))
-                || (LaunchRequest.GOOGLE.equals(packageName) && (packageName + ":googleapp").equals(processName))) {
+        if (!Safety.blocked(PatchSettings.GOOGLE_SANS) && ((packageName.equals(processName) && !"android".equals(packageName))
+                || (LaunchRequest.GOOGLE.equals(packageName) && (packageName + ":googleapp").equals(processName)))) {
             try {
                 if ("com.android.systemui".equals(packageName) && ColorOsFont.supportedDevice()) {
                     SystemUiFonts.install(this);
@@ -57,15 +59,15 @@ public final class UtkaModule extends XposedModule {
         }
         if (StockPhoneAudio.PHONE.equals(param.getPackageName()) && StockPhoneAudio.PHONE.equals(processName)) {
             try {
-                StockPhoneAudio.install(this, param.getClassLoader(), param.getApplicationInfo());
+                if(!Safety.blocked(PatchSettings.PHONE_AUDIO)) StockPhoneAudio.install(this, param.getClassLoader(), param.getApplicationInfo());
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 Log.w(TAG, "Stock Phone Audio Emoji hook unavailable", e);
             }
             return;
         }
-        if (GoogleDock.LAUNCHER.equals(param.getPackageName()) && GoogleDock.LAUNCHER.equals(processName)) {
+        if (GoogleDock.host(packageName) && packageName.equals(processName)) {
             try {
-                GoogleDock.install(this, param.getClassLoader());
+                if(!Safety.blocked(PatchSettings.GOOGLE_DOCK)) GoogleDock.install(this, param.getClassLoader());
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 Log.w(TAG, "Google dock unavailable for this launcher", e);
             }
@@ -74,22 +76,22 @@ public final class UtkaModule extends XposedModule {
         if (LaunchRequest.GOOGLE.equals(param.getPackageName())
                 && (LaunchRequest.GOOGLE + ":googleapp").equals(processName)) {
             try {
-                StockGoogleSearch.install(this, param.getClassLoader(), param.getApplicationInfo());
+                if(!Safety.blocked(PatchSettings.CTS)||!Safety.blocked(PatchSettings.TRANSLATE)) StockGoogleSearch.install(this, param.getClassLoader(), param.getApplicationInfo());
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 Log.w(TAG, "Stock Google Search hooks unavailable", e);
             }
             return;
         }
-        if (!"com.android.systemui".equals(param.getPackageName())) return;
+        if (Safety.blocked(PatchSettings.CTS) || !"com.android.systemui".equals(param.getPackageName())) return;
 
         HookHandle triggerHook = null;
         try {
             ClassLoader loader = param.getClassLoader();
-            Class<?> handle = loader.loadClass(GESTURE_PACKAGE + "sidegesture.OplusNavigationHandle");
-            Class<?> controller = loader.loadClass(
+            Class<?> handle = Platform.resolve(loader,GESTURE_PACKAGE + "sidegesture.OplusNavigationHandle");
+            Class<?> controller = Platform.resolve(loader,
                     GESTURE_PACKAGE + "otherbusiness.GestureHomeHandleEventController");
-            var shouldHandle = handle.getDeclaredMethod("shouldHandlePress");
-            var onLongClick = controller.getDeclaredMethod("onLongClick");
+            var shouldHandle = Platform.method(handle,"shouldHandlePress");
+            var onLongClick = Platform.method(controller,"onLongClick");
             Field inRange = field(handle, "inGestureXRange");
             Field keyguardShowing = field(handle, "isKeyguardShowing");
             Field monitorField = field(controller, "mInputMonitor");
@@ -211,7 +213,7 @@ public final class UtkaModule extends XposedModule {
     }
 
     private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
-        Field field = owner.getDeclaredField(name);
+        Field field = Platform.field(owner,name);
         field.setAccessible(true);
         return field;
     }

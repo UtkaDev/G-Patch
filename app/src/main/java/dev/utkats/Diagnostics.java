@@ -12,6 +12,22 @@ final class Diagnostics {
     private static final String FILTER = "-b main -b system -v threadtime -s UtkaTS:D UtkaPhoneAudio:D";
     static final int FILE_COUNT = 4;
 
+    static boolean optedIn(Context context) {
+        return context.createDeviceProtectedStorageContext().getSharedPreferences("diagnostics",0)
+                .getBoolean("opt_in",false);
+    }
+
+    static void setOptIn(Context context,boolean on) {
+        context.createDeviceProtectedStorageContext().getSharedPreferences("diagnostics",0)
+                .edit().putBoolean("opt_in",on).apply();
+        if(on) DiagnosticsService.ensureRunning(context);
+        else {
+            stop();
+            context.stopService(new android.content.Intent(context,DiagnosticsService.class));
+            new File(dataDirectory(context),"collect.lock").delete();
+        }
+    }
+
     static boolean previouslyAuthorized(Context context) {
         return context.createDeviceProtectedStorageContext().getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
                 .getBoolean("root_verified", false);
@@ -28,36 +44,45 @@ final class Diagnostics {
         return granted;
     }
 
-    static boolean start(Context context) {
-        File directory = dataDirectory(context);
-        if (!directory.isDirectory() && !directory.mkdirs()) return false;
-        String capture = """
-                umask 077
-                export LC_ALL=C
-                : >>collect.lock
-                exec <collect.lock
-                flock -n 0 || exit 0
-                bytes=$(wc -c <utka.log 2>/dev/null) || bytes=0
-                printf '' >>utka.log
-                /system/bin/logcat -T 300 %s |
-                while IFS= read -r line; do
-                    [ -f collect.lock ] || break
-                    bytes=$((bytes + ${#line} + 1))
-                    if [ "$bytes" -ge 262144 ]; then
-                        [ ! -f utka.log.2 ] || mv -f utka.log.2 utka.log.3
-                        [ ! -f utka.log.1 ] || mv -f utka.log.1 utka.log.2
-                        mv -f utka.log utka.log.1
-                        bytes=$((${#line} + 1))
-                    fi
-                    printf '%%s\n' "$line" >>utka.log || break
-                done
-                """.formatted(FILTER);
-        boolean started = root("cd " + quote(directory.getAbsolutePath()) + " || exit 1; "
-                + "/system/bin/nohup /system/bin/sh -c " + quote(capture)
-                + " </dev/null >/dev/null 2>&1 & "
-                + "sleep 1; test -f utka.log && ! flock -n 0 <collect.lock", null, 4);
-        if (started) Log.i("UtkaTS", "Utka G-Patch diagnostic logging ready");
-        return started;
+    private static volatile Process collector;
+
+    static synchronized void stop() {
+        Process active=collector;
+        collector=null;
+        if(active!=null)active.destroy();
+    }
+
+    static synchronized boolean start(Context context) {
+        if(!optedIn(context))return false;
+        if(collector!=null && collector.isAlive())return true;
+        File directory=dataDirectory(context);
+        if(!directory.isDirectory()&&!directory.mkdirs())return false;
+        try {
+            Process p=new ProcessBuilder("su","-c","exec /system/bin/logcat -T 1 "+FILTER)
+                    .redirectError(new File("/dev/null")).start();
+            collector=p;
+            var app=context.getApplicationContext();
+            new Thread(()->{
+                try(var lines=new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))){
+                    File current=new File(directory,"utka.log");
+                    String line;
+                    while((line=lines.readLine())!=null && collector==p && optedIn(app)){
+                        if(current.length()>=262144){
+                            for(int i=FILE_COUNT-1;i>0;i--){
+                                var prev=i==1?current:new File(directory,"utka.log."+(i-1));
+                                if(prev.isFile())Files.move(prev.toPath(),new File(directory,"utka.log."+i).toPath(),
+                                        StandardCopyOption.REPLACE_EXISTING);
+                            }
+                        }
+                        try(var writer=new java.io.FileWriter(current,true)){
+                            writer.write(line);
+                            writer.write(10);
+                        }
+                    }
+                }catch(IOException ignored){}finally{p.destroy();}
+            },"PatchDiagnostics").start();
+            return true;
+        }catch(IOException | SecurityException e){return false;}
     }
 
     static File exports(Context context) {

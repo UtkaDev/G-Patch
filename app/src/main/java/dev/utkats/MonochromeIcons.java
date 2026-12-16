@@ -14,8 +14,8 @@ import android.graphics.Rect;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
-import android.service.notification.StatusBarNotification;
 import android.os.Process;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.View;
@@ -24,6 +24,8 @@ import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 final class MonochromeIcons {
@@ -52,6 +54,10 @@ final class MonochromeIcons {
     private final java.util.Map<View, Original> originals =
             java.util.Collections.synchronizedMap(new WeakHashMap<>());
     private final SparseArray<Object> dispatchers = new SparseArray<>();
+    private final Set<String> loggedIconSources = new HashSet<>();
+    private final Set<String> loggedIconConversions = new HashSet<>();
+    private final Set<String> loggedIconFallbacks = new HashSet<>();
+    private final Set<String> loggedSystemPackages = new HashSet<>();
     private Context context;
     private boolean enabled;
     private boolean reported;
@@ -68,8 +74,8 @@ final class MonochromeIcons {
 
     private MonochromeIcons(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
         String statusbar = "com.android.systemui.statusbar.";
-        Class<?> entry = loader.loadClass(statusbar + "notification.collection.NotificationEntry");
-        Class<?> view = loader.loadClass(statusbar + "StatusBarIconView");
+        Class<?> entry = Platform.resolve(loader,statusbar + "notification.collection.NotificationEntry");
+        Class<?> view = Platform.resolve(loader,statusbar + "StatusBarIconView");
         entryIcons = entry.getMethod("getIcons");
         entryNotification = entry.getMethod("getSbn");
         statusIconView = entryIcons.getReturnType().getMethod("getStatusBarIcon");
@@ -88,7 +94,7 @@ final class MonochromeIcons {
         var util = loader.loadClass("com.oplus.systemui.utils.OplusContrastColorUtil");
         grayscale = loader.loadClass("com.oplus.systemui.statusbar.notification.util.OpNotificationUtils")
                 .getDeclaredMethod("isGrayscaleOplus", ImageView.class, util, Notification.class, Boolean.class);
-        Class<?> dispatcher = loader.loadClass(statusbar + "phone.DarkIconDispatcherImpl");
+        Class<?> dispatcher = Platform.resolve(loader,statusbar + "phone.DarkIconDispatcherImpl");
         tintAreas = field(dispatcher, "mTintAreas");
         iconTint = field(dispatcher, "mIconTint");
         systemTint = loader.loadClass("com.android.systemui.plugins.DarkIconDispatcher")
@@ -174,6 +180,11 @@ final class MonochromeIcons {
             }
             var notification = (StatusBarNotification) entryNotification.invoke(entry);
             icons.put(view, notification);
+            if (notification != null && isSystemNotification(context, notification)
+                    && loggedSystemPackages.add(notification.getPackageName())) {
+                Log.i(TAG, "Tracking system notification package=" + notification.getPackageName()
+                        + " uid=" + notification.getUid());
+            }
             if (enabled) apply(view, notification);
             else restore(view);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
@@ -208,6 +219,11 @@ final class MonochromeIcons {
             Log.w(TAG, "Could not normalize the status icon for " + notification.getPackageName(), e);
         }
         if (small == null) {
+            String packageName = notification.getPackageName();
+            if (loggedIconFallbacks.add(packageName)) {
+                Log.w(TAG, "No usable monochrome notification icon for " + packageName
+                        + "; keeping the ColorOS icon");
+            }
             restore(view);
             return;
         }
@@ -226,6 +242,9 @@ final class MonochromeIcons {
         }
         setColorable.invoke(view, true);
         updateTint((ImageView) view);
+        if (loggedIconConversions.add(notification.getPackageName())) {
+            Log.i(TAG, "Monochrome notification icon converted for " + notification.getPackageName());
+        }
         if (!view.isAttachedToWindow()) view.post(() -> {
             if (!originals.containsKey(view)) return;
             try {
@@ -241,7 +260,6 @@ final class MonochromeIcons {
     }
 
     private Icon notificationIcon(Context context, StatusBarNotification event) throws ReflectiveOperationException {
-        if (isSystemNotification(context, event)) return null;
         var notification = event.getNotification();
         // ColorOS can replace getSmallIcon() with the launcher icon. It saves the
         // app's actual small icon in this extra before performing that replacement.
@@ -249,13 +267,19 @@ final class MonochromeIcons {
                 : notification.extras.getParcelable("oplus_small_icon", Icon.class);
         Icon source = original != null ? original : notification.getSmallIcon();
         if (source == null) return null;
+        boolean system = isSystemNotification(context, event);
+        if (loggedIconSources.add(event.getPackageName())) {
+            Log.i(TAG, "Preparing notification icon package=" + event.getPackageName()
+                    + " system=" + system + " oplusOriginal=" + (original != null)
+                    + " source=" + source);
+        }
         var image = (Drawable) loadForUser.invoke(source, context, notificationUser.invoke(event));
         if (image == null) return null;
         if (image instanceof AdaptiveIconDrawable adaptive) {
             image = adaptive.getMonochrome() == null ? adaptive.getForeground() : adaptive.getMonochrome();
             if (image == null) return null;
         }
-        return alphaMask(image, context);
+        return alphaMask(image, context, system);
     }
 
     private static boolean isSystemNotification(Context context, StatusBarNotification event) {
@@ -263,12 +287,12 @@ final class MonochromeIcons {
         try {
             int flags = context.getPackageManager().getApplicationInfo(event.getPackageName(), 0).flags;
             return (flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
-        } catch (PackageManager.NameNotFoundException e) {
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
             return false;
         }
     }
 
-    private static Icon alphaMask(Drawable source, Context context) {
+    private static Icon alphaMask(Drawable source, Context context, boolean allowDenseGlyph) {
         int size = Math.max(32, Math.min(96, Math.round(24 * context.getResources().getDisplayMetrics().density)));
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Rect previous = new Rect(source.getBounds());
@@ -301,12 +325,12 @@ final class MonochromeIcons {
                 if (alpha >= 224) opaque++;
             }
         }
-        if (ink.isEmpty() || opaque >= 0.92f * ink.width() * ink.height()) {
+        if (ink.isEmpty() || (!allowDenseGlyph && opaque >= 0.92f * ink.width() * ink.height())) {
             bitmap.recycle();
             return null;
         }
         ink.inset(-1, -1);
-        ink.intersect(0, 0, size, size);
+        if (!ink.intersect(0, 0, size, size)) { bitmap.recycle(); return null; }
         float scale = 0.82f * size / Math.max(ink.width(), ink.height());
         float halfWidth = ink.width() * scale / 2;
         float halfHeight = ink.height() * scale / 2;

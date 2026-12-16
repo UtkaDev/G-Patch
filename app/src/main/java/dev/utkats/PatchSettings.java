@@ -22,8 +22,7 @@ public final class PatchSettings extends ContentProvider {
     static final String PHONE_AUDIO = "stock_phone_audio";
     static final String GOOGLE_SANS = "system_google_sans";
     static final String MONO_ICONS = "monochrome_status_icons";
-    static final String EDGE_TO_EDGE = "edge_to_edge";
-    static final String[] EXPERIMENTS = {MONO_ICONS, EDGE_TO_EDGE};
+    static final String[] EXPERIMENTS = {MONO_ICONS};
     static final String[] REMOTE_KEYS = {TRANSLATE, PHONE_AUDIO, GOOGLE_DOCK, DOCK_SWIPE, DOCK_STACKED,
             GOOGLE_SANS};
 
@@ -34,6 +33,7 @@ public final class PatchSettings extends ContentProvider {
 
     static void migrate(Context context) {
         context.createDeviceProtectedStorageContext().moveSharedPreferencesFrom(context, "patches");
+        preferences(context).edit().remove("phone_audio").remove("edge_to_edge").remove("transparent_bars").apply();
         if (local(context, DOCK_SWIPE) && local(context, DOCK_STACKED)) {
             set(context, DOCK_SWIPE, false);
         }
@@ -53,7 +53,7 @@ public final class PatchSettings extends ContentProvider {
 
     static boolean set(Context context, String key, boolean enabled) {
         var edit = preferences(context).edit().putBoolean(key, enabled);
-        if (enabled && (MONO_ICONS.equals(key) || EDGE_TO_EDGE.equals(key))) {
+        if (enabled && MONO_ICONS.equals(key)) {
             edit.putLong(key + "_generation", System.currentTimeMillis());
         }
         String otherMode = otherDockMode(key);
@@ -118,7 +118,7 @@ public final class PatchSettings extends ContentProvider {
         if (!"read".equals(method)) throw new UnsupportedOperationException();
         String caller = getCallingPackage();
         if (!"com.android.systemui".equals(caller) && !LaunchRequest.GOOGLE.equals(caller)
-                && !GoogleDock.LAUNCHER.equals(caller) && !StockPhoneAudio.PHONE.equals(caller)) {
+                && !GoogleDock.host(caller) && !StockPhoneAudio.PHONE.equals(caller)) {
             throw new SecurityException("Patch settings are for the module's host packages");
         }
         Bundle result = new Bundle();

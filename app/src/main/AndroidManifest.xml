@@ -3,10 +3,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <queries>
+        <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent>
         <package android:name="com.google.android.dialer" />
-        <package android:name="org.telegram.messenger" />
-        <package android:name="org.telegram.messenger.beta" />
-        <package android:name="org.telegram.messenger.web" />
     </queries>
     <application android:label="Utka G-Patch" android:theme="@style/Theme.UtkaTS"
         android:name=".UtkaApplication"
@@ -29,7 +27,7 @@
         <service android:name=".DiagnosticsService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Continuous local pre-release module diagnostics" />
+                android:value="User-enabled local module diagnostics" />
         </service>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

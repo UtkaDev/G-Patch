@@ -39,6 +39,7 @@ import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
 
 final class GoogleDock {
+    static boolean host(String pkg) { return LAUNCHER.equals(pkg) || "com.oplus.launcher".equals(pkg) || "net.oneplus.launcher".equals(pkg); }
     static final String LAUNCHER = "com.android.launcher";
     private static final int HOST_ID = 0x55544B41;
     private static final String REFRESH_WIDGET = "dev.utkats.widget.refresh";
@@ -102,13 +103,13 @@ final class GoogleDock {
     }
 
     static void install(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
-        var hotseat = loader.loadClass("com.android.launcher3.OplusHotseat");
+        var hotseat = Platform.hotseat(loader);
         var icons = hotseat.getMethod("getShortcutsAndWidgets");
         var removeChild = hotseat.getMethod("removeViewNative", View.class);
-        var vertical = hotseat.getSuperclass().getDeclaredField("mHasVerticalHotseat");
+        var vertical = Platform.field(hotseat,"mHasVerticalHotseat");
         vertical.setAccessible(true);
         var launcher = loader.loadClass("com.android.launcher3.Launcher");
-        var colorLauncher = loader.loadClass("com.android.launcher.Launcher");
+        var colorLauncher = Platform.resolve(loader,"com.android.launcher.Launcher","com.android.launcher3.uioverrides.QuickstepLauncher","com.android.launcher3.Launcher");
         var getHotseat = launcher.getMethod("getHotseat");
         var getWorkspace = launcher.getMethod("getWorkspace");
         var indicator = getWorkspace.getReturnType().getMethod("getPageIndicator");
@@ -122,7 +123,7 @@ final class GoogleDock {
         var dock = new GoogleDock(module, launcher, loader);
         dock.hookBackTargetLookups(loader, getHotseat, item, component);
         var grid = DesktopGrid.create(launcher, getWorkspace, cellLayout);
-        module.hook(hotseat.getDeclaredMethod("onLayout", boolean.class, int.class, int.class, int.class, int.class))
+        module.hook(Platform.method(hotseat,"onLayout", boolean.class, int.class, int.class, int.class, int.class))
                 .setExceptionMode(XposedModule.ExceptionMode.PROTECTIVE).intercept(chain -> {
                     Object result = chain.proceed();
                     var view = (ViewGroup) chain.getThisObject();
@@ -135,7 +136,7 @@ final class GoogleDock {
                         if (workspace != null) dots = (View) indicator.invoke(workspace);
                     }
                     if (dock.stacked && dots == null) {
-                        int id = view.getResources().getIdentifier("page_indicator", "id", LAUNCHER);
+                        int id = view.getResources().getIdentifier("page_indicator", "id", view.getContext().getPackageName());
                         if (id != 0) dots = view.getRootView().findViewById(id);
                     }
                     dock.layout(view, shortcuts, dots, horizontalBounds, !vertical.getBoolean(view), removeChild);
@@ -271,7 +272,7 @@ final class GoogleDock {
                     if (manager == null) return result;
                     var tasks = manager.getRunningTasks(2);
                     if (tasks.size() > 1 && tasks.get(0).topActivity != null && tasks.get(1).topActivity != null
-                            && LAUNCHER.equals(tasks.get(0).topActivity.getPackageName())
+                            && host(tasks.get(0).topActivity.getPackageName())
                             && matchesPackage(bar, item, component, tasks.get(1).topActivity.getPackageName())) {
                         dock.prepareHomeReturn(bar, chain.getThisObject());
                     }
@@ -384,6 +385,7 @@ final class GoogleDock {
     }
 
     private Boolean setting(String key) {
+        if(Safety.blocked(key))return false;
         if (remote != null && remote.contains(key)) return remote.getBoolean(key, false);
         return PatchSettings.readAvailable(app, key);
     }
@@ -447,7 +449,7 @@ final class GoogleDock {
             context = wrapper.getBaseContext();
         }
         var launcher = (android.app.Activity) context;
-        if (launcher.isFinishing() || launcher.isDestroyed() || !LAUNCHER.equals(launcher.getPackageName())) return;
+        if (launcher.isFinishing() || launcher.isDestroyed() || !host(launcher.getPackageName())) return;
         Log.i("UtkaTS", "Restarting the complete launcher process after changing dock settings");
         android.os.Process.killProcess(android.os.Process.myPid());
     }

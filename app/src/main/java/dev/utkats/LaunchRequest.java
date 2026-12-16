@@ -190,7 +190,7 @@ final class LaunchRequest {
     }
 
     boolean isEnabled() {
-        return enabled;
+        return enabled && !Safety.blocked(PatchSettings.CTS);
     }
 
     private static Screen foreground(Context context) {
