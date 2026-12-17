@@ -1,4 +1,4 @@
-# G-Patch release review
+# Utka G-Patch release review
 
 ## Scope and evidence
 

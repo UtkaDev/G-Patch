@@ -71,13 +71,13 @@ jobs:
           ./gradlew --no-daemon :app:assembleRelease
       - run: |
           mkdir dist
-          cp app/build/outputs/apk/release/app-release.apk dist/G-Patch.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify dist/G-Patch.apk
-          python3 tools/audit.py dist/G-Patch.apk
-          zip -q -r dist/G-Patch.zip README*.md LICENSE LICENSES THIRD_PARTY.md COMPATIBILITY.md AUDIT.md
+          cp app/build/outputs/apk/release/app-release.apk dist/Utka-G-Patch.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify dist/Utka-G-Patch.apk
+          python3 tools/audit.py dist/Utka-G-Patch.apk
+          zip -q -r dist/Utka-G-Patch.zip README*.md LICENSE LICENSES THIRD_PARTY.md COMPATIBILITY.md AUDIT.md
           cd dist
-          zip -q G-Patch.zip G-Patch.apk
-          unzip -t G-Patch.zip
+          zip -q Utka-G-Patch.zip Utka-G-Patch.apk
+          unzip -t Utka-G-Patch.zip
           sha256sum *.apk *.zip > SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4

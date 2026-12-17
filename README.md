@@ -1,9 +1,9 @@
-# G-Patch
+# Utka G-Patch — Utka Google Patch
 
 > [!WARNING]
-> **Use G-Patch at your own risk.** The software is provided as is, without warranty. To the fullest extent permitted by applicable law, the authors and contributors accept no liability for bootloops, bricked devices, data loss, system failures or any other damage arising from installing, using, updating or removing G-Patch. Back up your data and prepare a recovery method before installation.
+> **Use Utka G-Patch at your own risk.** The software is provided as is, without warranty. To the fullest extent permitted by applicable law, the authors and contributors accept no liability for bootloops, bricked devices, data loss, system failures or any other damage arising from installing, using, updating or removing Utka G-Patch. Back up your data and prepare a recovery method before installation.
 
-**[Release 1.0.0](https://github.com/UtkaDev/G-Patch/releases/tag/v1.0.0)** · **[Download APK](https://github.com/UtkaDev/G-Patch/releases/download/v1.0.0/G-Patch-1.0.0.apk)**
+**[Release 1.0.0](https://github.com/UtkaDev/Utka-G-Patch/releases/tag/v1.0.0)** · **[Download APK](https://github.com/UtkaDev/Utka-G-Patch/releases/download/v1.0.0/G-Patch-1.0.0.apk)**
 
 [Русский](README_RU.md) · [Compatibility](COMPATIBILITY.md) · [Audit](AUDIT.md)
 
@@ -15,11 +15,11 @@ An LSPosed module for ColorOS. It integrates Google search gestures, launcher an
 
 1. Use a recoverable test device with Android 15 or later, KernelSU Next and LSPosed supporting libxposed API 101. Back up your settings and confirm root ADB recovery access before enabling system hooks.
 2. Install a signed APK with `adb install -r G-Patch-1.0.0.apk`. Extract any distribution archive first. It contains an app, not a flashable module. Use the same signer for updates. Back up selections before changing packs. CI debug signatures can change between runs.
-3. Enable G-Patch in LSPosed. Review the [recommended scope](app/src/main/resources/META-INF/xposed/scope.list) and select installed hosts. Grant the app root, open it and reboot. Enable one feature at a time. Check the original behavior again after disabling it.
+3. Enable Utka G-Patch in LSPosed. Review the [recommended scope](app/src/main/resources/META-INF/xposed/scope.list) and select installed hosts. Grant the app root, open it and reboot. Enable one feature at a time. Check the original behavior again after disabling it.
 
 ## Recovery and removal
 
-From a trusted ADB shell with root access run `su -c 'sh /data/adb/utka-guard/guard.sh safe'`, disable G-Patch in LSPosed and reboot. If Android cannot start, use the root manager's recovery mode to disable LSPosed. After fixing the cause, use the app recovery controls or replace `safe` with `clear` and reboot. Reapply restored fonts or sounds manually if needed.
+From a trusted ADB shell with root access run `su -c 'sh /data/adb/utka-guard/guard.sh safe'`, disable Utka G-Patch in LSPosed and reboot. If Android cannot start, use the root manager's recovery mode to disable LSPosed. After fixing the cause, use the app recovery controls or replace `safe` with `clear` and reboot. Reapply restored fonts or sounds manually if needed.
 
 Before uninstalling, select stock tones in Settings and Clock, turn off each feature, disable the module, reboot and verify restoration. Then run `adb uninstall dev.utkats`. Check [limitations](AUDIT.md) before relying on automatic cleanup.
 

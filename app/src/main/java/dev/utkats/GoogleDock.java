@@ -494,7 +494,7 @@ final class GoogleDock {
         var updated = new DockOptions(enabledSetting, swipeSetting, stackedSetting,
                 Boolean.TRUE.equals(setting(PatchSettings.GOOGLE_SANS)));
         if (!updated.equals(options)) {
-            // G-Patch owns dock restarts, including when no hotseat is attached.
+            // Utka G-Patch owns dock restarts, including when no hotseat is attached.
             boolean reload = options != null && options.googleSans() != updated.googleSans()
                     && options.enabled() == updated.enabled() && options.swipe() == updated.swipe()
                     && options.stacked() == updated.stacked();
