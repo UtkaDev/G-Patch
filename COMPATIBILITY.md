@@ -1,6 +1,6 @@
 # Compatibility
 
-Version 1.0.0 uses the rc.7 implementation. Hardware checks below used development builds. The public APK excludes the sound pack and personal contact details.
+Version 1.0.0 uses the rc.7 implementation. Hardware checks below used development builds. The release APK includes the sound pack and excludes personal contact details.
 
 | Target | Evidence | Status |
 | --- | --- | --- |

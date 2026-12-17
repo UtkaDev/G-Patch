@@ -60,9 +60,19 @@ def history():
 
 
 def apk(path):
+    approved = {name: digest for digest, name in (line.split("  ", 1) for line in
+                Path("tools/pixel-release.sha256").read_text().splitlines())}
     with zipfile.ZipFile(path) as archive:
+        bundled = {n for n in archive.namelist() if n.lower().endswith(".ogg")}
+        if bundled and (len(approved) != 93 or bundled != set(approved)):
+            errors.append((path, "unexpected audio inventory"))
+        if len(set(archive.namelist())) != len(archive.namelist()):
+            errors.append((path, "duplicate APK entry"))
         for name in archive.namelist():
-            if name.startswith("assets/") and (FORBIDDEN.search(name) or name.endswith(("testers.jpg", ".ogg"))):
+            if name in approved:
+                if hashlib.sha256(archive.read(name)).hexdigest() != approved[name]:
+                    errors.append((name, "unapproved audio digest"))
+            elif name.startswith("assets/") and (FORBIDDEN.search(name) or name.endswith(("testers.jpg", ".ogg"))):
                 errors.append((name, "private asset"))
             data = archive.read(name)
             check(name, data, True)

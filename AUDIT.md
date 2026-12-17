@@ -4,7 +4,11 @@
 
 The previous repository and its working files were backed up privately before sanitization. The new history retains development commits with rewritten IDs. Compare forks before merging any earlier history. The offline scanner checks reachable Git objects, current files, the wrapper hash and APK entries against path, credential, device and private asset patterns. This is heuristic. It cannot certify every identifier or third-party binary.
 
-The app manifest requests no Internet permission. Diagnostic capture is opt-in. Review exports before sharing. Google apps and external links use their own permissions. The settings provider checks host package names and rejects CRUD operations. The event monitor reads crash and ANR events and keeps local counters. Private builds can contain contact IDs, artwork and copyrighted sound files. Keep them out of releases. See THIRD_PARTY.md for attribution.
+The app manifest requests no Internet permission. Diagnostic capture is opt-in. Review exports before sharing. Google apps and external links use their own permissions. The settings provider checks host package names and rejects CRUD operations. The event monitor reads crash and ANR events and keeps local counters. The release excludes private contacts and tester artwork. Bundled audio must match all 93 SHA-256 entries in tools/pixel-release.sha256. See THIRD_PARTY.md for attribution.
+
+## Release 1.0.0
+
+Android versionCode 65. Built locally with the release key and a separate audio directory. The six regression tests passed. Lint reported 0 errors and 51 warnings. The Kotlin metadata warning limits analysis coverage. See COMPATIBILITY.md for the scope of hardware checks.
 
 ## Development build verification
 

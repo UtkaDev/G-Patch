@@ -11,7 +11,7 @@ An LSPosed module for ColorOS. It integrates Google search gestures, launcher an
 
 ## Install and update
 
-**Upgrading from a test build?** Version 1.0.0 starts public versioning. Its Android version code is 65, higher than rc.7. Install over a build signed with the same release key. Debug builds use a different key. Pixel audio is imported separately from your own ZIP.
+**Upgrading from a test build?** Version 1.0.0 starts public versioning. Its Android version code is 65, higher than rc.7. Install over a build signed with the same release key. Debug builds use a different key. The release APK includes all 93 sounds.
 
 1. Use a recoverable test device with Android 15 or later, KernelSU Next and LSPosed supporting libxposed API 101. Back up your settings and confirm root ADB recovery access before enabling system hooks.
 2. Install a signed APK with `adb install -r G-Patch-1.0.0.apk`. Extract any distribution archive first. It contains an app, not a flashable module. Use the same signer for updates. Back up selections before changing packs. CI debug signatures can change between runs.
@@ -37,7 +37,7 @@ Find APKs in `app/build/outputs/apk`. Release builds require external signing fo
 
 ### Pixel System Sounds
 
-Turn on **Google Pixel System Sounds** and select your own original **Pixel Stock Sounds v1.0** ZIP (Pixel XL / 2 XL, PPR2.180905.005). Confirm activation after verification. Reboot to refresh cached sounds. No PC or rebuild is required. The importer accepts the 93 catalogued OGG files under ui, alarms, notifications and ringtones, ignores unrelated files and never runs archive scripts. The check is offline. Missing or modified audio cancels import. The project does not distribute the audio.
+Turn on **Google Pixel System Sounds** and reboot when prompted. The release APK includes 26 system sounds, 22 ringtones, 23 notification tones and 22 alarms. No ZIP is needed. Builds from source without the audio pack offer local ZIP import instead.
 
 ### Private build
 
@@ -49,4 +49,4 @@ python tools/import_sounds.py /path/to/system/media/audio
 ./gradlew -PlocalPack=true :app:assembleDebug
 ```
 
-Keep private builds local. Optional private/assets/community.properties keys are inName, inId, cnName and cnId. See [third-party notices](THIRD_PARTY.md) and [MIT terms](LICENSE).
+Keep builds with personal assets local. Optional private/assets/community.properties keys are inName, inId, cnName and cnId. See [third-party notices](THIRD_PARTY.md) and [MIT terms](LICENSE).

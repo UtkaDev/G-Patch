@@ -12,3 +12,7 @@
 Circle to Search предоставляет установленное на телефоне приложение Google.
 
 GitHub mark from [Primer Octicons](https://github.com/primer/octicons), converted to an Android vector. See [MIT notice](LICENSES/Octicons-MIT.txt). The mark identifies GitHub.
+
+## Pixel Stock Sounds
+
+The 1.0.0 release APK includes audio from Pixel Stock Sounds v1.0, packaged by Ludwig33 from the Pixel XL / 2 XL build PPR2.180905.005. The maintainer confirmed permission to distribute the audio in the app. The project's MIT license applies to original code and does not grant rights to the recordings. The source tree contains checksums only. Display titles were normalized without re-encoding.

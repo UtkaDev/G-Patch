@@ -6,7 +6,7 @@ First public release. The earlier 1.4.0-rc labels refer to development builds. A
 
 - Google search gestures, scrolling translation, dock modes, fonts, monochrome notification icons and Google Phone integration.
 - Restart the selected OEM launcher when a dock setting changes. Resolve alternate launcher and SystemUI methods and cache validated matches.
-- Import 93 verified sounds from a user-provided Pixel Stock Sounds v1.0 archive. Recover activation across reboots.
+- Bundle 93 Pixel sounds in the release APK and retain import for source builds. Recover activation across reboots.
 - Include recovery controls, a crash monitor and optional local diagnostics.
 
 # Development history
