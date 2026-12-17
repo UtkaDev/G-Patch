@@ -3,16 +3,18 @@
 > [!WARNING]
 > **Use G-Patch at your own risk.** The software is provided as is, without warranty. To the fullest extent permitted by applicable law, the authors and contributors accept no liability for bootloops, bricked devices, data loss, system failures or any other damage arising from installing, using, updating or removing G-Patch. Back up your data and prepare a recovery method before installation.
 
-**[Pre-release 1.4.0-rc.1](https://github.com/UtkaDev/G-Patch/releases/tag/v1.4.0-rc.1)** · **[Download APK](https://github.com/UtkaDev/G-Patch/releases/download/v1.4.0-rc.1/G-Patch-1.4.0-rc.1.apk)**
+**[Release 1.0.0](https://github.com/UtkaDev/G-Patch/releases/tag/v1.0.0)** · **[Download APK](https://github.com/UtkaDev/G-Patch/releases/download/v1.0.0/G-Patch-1.0.0.apk)**
 
 [Русский](README_RU.md) · [Compatibility](COMPATIBILITY.md) · [Audit](AUDIT.md)
 
-An experimental LSPosed module for ColorOS. It integrates Google search gestures, launcher and dock customizations, monochrome icons, scrolling translation, font changes, Google Phone integration and optional Pixel system sounds. The corresponding Google apps and their services must already support the requested capabilities.
+An LSPosed module for ColorOS. It integrates Google search gestures, launcher and dock customizations, monochrome icons, scrolling translation, font changes, Google Phone integration and optional Pixel system sounds. The corresponding Google apps and their services must already support the requested capabilities.
 
 ## Install and update
 
+**Upgrading from a test build?** Version 1.0.0 starts public versioning. Its Android version code is 65, higher than rc.7. Install over a build signed with the same release key. Debug builds use a different key. Pixel audio is imported separately from your own ZIP.
+
 1. Use a recoverable test device with Android 15 or later, KernelSU Next and LSPosed supporting libxposed API 101. Back up your settings and confirm root ADB recovery access before enabling system hooks.
-2. Install a signed APK with `adb install -r G-Patch.apk`. Extract any distribution archive first. It contains an app, not a flashable module. Use the same signer for updates. Back up selections before changing packs. CI debug signatures can change between runs.
+2. Install a signed APK with `adb install -r G-Patch-1.0.0.apk`. Extract any distribution archive first. It contains an app, not a flashable module. Use the same signer for updates. Back up selections before changing packs. CI debug signatures can change between runs.
 3. Enable G-Patch in LSPosed. Review the [recommended scope](app/src/main/resources/META-INF/xposed/scope.list) and select installed hosts. Grant the app root, open it and reboot. Enable one feature at a time. Check the original behavior again after disabling it.
 
 ## Recovery and removal

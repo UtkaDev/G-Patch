@@ -1,5 +1,7 @@
 # Compatibility
 
+Version 1.0.0 uses the rc.7 implementation. Hardware checks below used development builds. The public APK excludes the sound pack and personal contact details.
+
 | Target | Evidence | Status |
 | --- | --- | --- |
 | ColorOS 15 | API 35 minimum, runtime probes | Untested |

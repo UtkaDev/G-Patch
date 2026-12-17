@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0 — 2026-12-17
+
+First public release. The earlier 1.4.0-rc labels refer to development builds. Android versionCode continues at 65 for in-place updates with the release key.
+
+- Google search gestures, scrolling translation, dock modes, fonts, monochrome notification icons and Google Phone integration.
+- Restart the selected OEM launcher when a dock setting changes. Resolve alternate launcher and SystemUI methods and cache validated matches.
+- Import 93 verified sounds from a user-provided Pixel Stock Sounds v1.0 archive. Recover activation across reboots.
+- Include recovery controls, a crash monitor and optional local diagnostics.
+
+# Development history
+
 ## 1.4.0-rc.7 (local test build)
 
 - Restart the active OEM launcher after committed dock changes. Validate the package and UID before signalling the home process and verify the replacement PID.
