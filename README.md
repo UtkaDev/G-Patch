@@ -50,3 +50,7 @@ python tools/import_sounds.py /path/to/system/media/audio
 ```
 
 Keep builds with personal assets local. Optional private/assets/community.properties keys are inName, inId, cnName and cnId. See [third-party notices](THIRD_PARTY.md) and [MIT terms](LICENSE).
+
+## Contributors
+
+- [@UtkaDev](https://github.com/UtkaDev) — Project owner

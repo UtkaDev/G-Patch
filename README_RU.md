@@ -28,3 +28,7 @@
 ## Сборка
 
 Установите JDK 21, Android SDK 36, Build Tools 35.0.0 и Python 3.11+. Задайте JAVA_HOME и ANDROID_HOME. Выполните `gradlew.bat :app:assembleDebug`. APK находится в app/build/outputs/apk/debug. Для локальных звуков установите mutagen через pip, выполните `python tools/import_sounds.py ПУТЬ_К_ПАПКЕ_AUDIO` и соберите с `-PlocalPack=true`. В Git нет личных файлов и самих аудиозаписей. [Подпись и тесты](README.md#build).
+
+## Участники проекта
+
+- [@UtkaDev](https://github.com/UtkaDev) — Владелец проекта
