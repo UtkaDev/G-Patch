@@ -19,7 +19,9 @@ jobs:
           java-version: '21'
       - run: python3 tools/audit.py && python3 -m unittest discover -s tests -v
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
       - run: ./gradlew --no-daemon :app:lintDebug :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - run: |
           python3 tools/audit.py app/build/outputs/apk/*/*.apk
@@ -48,7 +50,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
       - name: Sign approved candidate
         env:
           KEY_DATA: ${{ secrets.GPATCH_KEYSTORE_BASE64 }}
